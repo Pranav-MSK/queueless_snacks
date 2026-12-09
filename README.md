@@ -1,43 +1,53 @@
 # Smart Canteen Pre-Order System
 
-A Java web application for campus canteen pre-orders built with **Spring Boot (embedded Tomcat)**, **JDBC (`PreparedStatement`)**, **MySQL 8.x**, and plain **HTML/CSS/JS**.
+A Java web application for campus canteen pre-orders built with **Spring Boot (embedded Tomcat)**, **JDBC (`PreparedStatement`)**, **MariaDB**, and plain **HTML/CSS/JS**.
 
 ## Prerequisites
 
 - **JDK 17+** (compiled with Java 17 target)
 - **Apache Maven 3.8+**
-- **MySQL 8.x** (used starting in Phase 2)
+- **MariaDB 10.x / 11.x**
 
-## Build the Application
+## Database Setup (MariaDB)
+
+1. Ensure MariaDB is running and create the database and user (if not already present):
+   ```sql
+   CREATE DATABASE IF NOT EXISTS smart_canteen CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER IF NOT EXISTS 'jdbcuser'@'localhost' IDENTIFIED BY 'jdbc_user';
+   GRANT ALL PRIVILEGES ON smart_canteen.* TO 'jdbcuser'@'localhost';
+   FLUSH PRIVILEGES;
+   ```
+2. Import the schema and seed data:
+   ```bash
+   mariadb -h 127.0.0.1 -u jdbcuser -pjdbc_user smart_canteen < database/schema.sql
+   ```
+3. Optional environment overrides (defaults are in `src/main/resources/application.properties`):
+   - `DB_URL` (default `jdbc:mariadb://127.0.0.1:3306/smart_canteen`)
+   - `DB_USER` (default `jdbcuser`)
+   - `DB_PASS` (default `jdbc_user`)
+
+## Build & Run Locally
 
 ```bash
 mvn clean package
+java -jar target/smart-canteen.jar
 ```
 
-This produces `target/smart-canteen.jar`.
-
-## Run Locally
+Or run directly with Maven:
 
 ```bash
 mvn spring-boot:run
 ```
 
-Or run the packaged JAR directly:
+## Verify Health Endpoints
 
-```bash
-java -jar target/smart-canteen.jar
-```
-
-## Verify Health Endpoint
-
-Send a request in your browser, `curl`, or Postman:
-
-- **GET** `http://localhost:8080/api/health`
-- Expected `200 OK` JSON response:
+- **App Health:** `GET http://localhost:8080/api/health`
+- **Database JDBC Health:** `GET http://localhost:8080/api/health/db`
   ```json
   {
     "status": "UP",
-    "service": "smart-canteen",
+    "database": "MariaDB",
+    "categoryCount": 3,
     "timestamp": "..."
   }
   ```
