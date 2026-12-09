@@ -51,3 +51,18 @@ mvn spring-boot:run
     "timestamp": "..."
   }
   ```
+
+## Authentication & Demo Accounts
+
+Session-cookie authentication with BCrypt password hashing is enabled under `/api/auth`:
+
+- `POST /api/auth/register` — Register a `STUDENT` account (`name`, `email`, `password`, optional `phone`)
+- `POST /api/auth/login` — Login (`email`, `password`), sets `JSESSIONID` cookie
+- `POST /api/auth/logout` — Invalidates current session
+- `GET /api/auth/me` — Returns current logged-in user
+
+Seeded demo accounts (created automatically on startup if missing):
+- **Admin:** `admin@canteen.local` / `admin123`
+- **Staff:** `staff@canteen.local` / `staff123`
+- **Student:** `student@canteen.local` / `student123`
+
