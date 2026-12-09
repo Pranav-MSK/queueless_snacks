@@ -1,0 +1,133 @@
+package com.canteen.dao;
+
+import com.canteen.model.Order;
+import com.canteen.model.OrderStatus;
+import com.canteen.model.OrderType;
+import com.canteen.util.DbConnectionUtil;
+import org.springframework.stereotype.Repository;
+
+import java.sql.Connection;
+import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * JDBC DAO for the orders table.
+ */
+@Repository
+public class OrderDao {
+
+    private final DbConnectionUtil dbConnectionUtil;
+
+    public OrderDao(DbConnectionUtil dbConnectionUtil) {
+        this.dbConnectionUtil = dbConnectionUtil;
+    }
+
+    public Order create(Connection conn, Order order) throws SQLException {
+        String sql = """
+                INSERT INTO orders (user_id, slot_id, order_type, total_amount, order_status)
+                VALUES (?, ?, ?, ?, ?)
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setInt(1, order.getUserId());
+            ps.setInt(2, order.getSlotId());
+            ps.setString(3, order.getOrderType().name());
+            ps.setBigDecimal(4, order.getTotalAmount());
+            ps.setString(5, order.getOrderStatus().name());
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    order.setOrderId(keys.getInt(1));
+                }
+            }
+            return order;
+        }
+    }
+
+    public Optional<Order> findById(int orderId) throws SQLException {
+        String sql = """
+                SELECT order_id, user_id, slot_id, order_type, order_date, total_amount, order_status
+                FROM orders
+                WHERE order_id = ?
+                """;
+        try (Connection conn = dbConnectionUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+            }
+        }
+    }
+
+    public List<Order> findByUserId(int userId) throws SQLException {
+        String sql = """
+                SELECT order_id, user_id, slot_id, order_type, order_date, total_amount, order_status
+                FROM orders
+                WHERE user_id = ?
+                ORDER BY order_date DESC, order_id DESC
+                """;
+        List<Order> orders = new ArrayList<>();
+        try (Connection conn = dbConnectionUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    orders.add(mapRow(rs));
+                }
+            }
+        }
+        return orders;
+    }
+
+    public List<Order> findBySlotDate(LocalDate date) throws SQLException {
+        String sql = """
+                SELECT o.order_id, o.user_id, o.slot_id, o.order_type, o.order_date, o.total_amount, o.order_status
+                FROM orders o
+                JOIN pickup_slots s ON s.slot_id = o.slot_id
+                WHERE s.slot_date = ?
+                ORDER BY s.start_time ASC, o.order_id ASC
+                """;
+        List<Order> orders = new ArrayList<>();
+        try (Connection conn = dbConnectionUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setDate(1, Date.valueOf(date));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    orders.add(mapRow(rs));
+                }
+            }
+        }
+        return orders;
+    }
+
+    public boolean updateStatus(Connection conn, int orderId, OrderStatus newStatus) throws SQLException {
+        String sql = "UPDATE orders SET order_status = ? WHERE order_id = ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, newStatus.name());
+            ps.setInt(2, orderId);
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    private Order mapRow(ResultSet rs) throws SQLException {
+        Order order = new Order();
+        order.setOrderId(rs.getInt("order_id"));
+        order.setUserId(rs.getInt("user_id"));
+        order.setSlotId(rs.getInt("slot_id"));
+        order.setOrderType(OrderType.valueOf(rs.getString("order_type")));
+        Timestamp ts = rs.getTimestamp("order_date");
+        if (ts != null) {
+            order.setOrderDate(ts.toInstant());
+        }
+        order.setTotalAmount(rs.getBigDecimal("total_amount"));
+        order.setOrderStatus(OrderStatus.valueOf(rs.getString("order_status")));
+        return order;
+    }
+}
