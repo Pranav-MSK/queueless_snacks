@@ -12,6 +12,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Instant;
 import java.util.Optional;
 
@@ -51,7 +52,8 @@ public class PaymentDao {
 
     public Optional<Payment> findByOrderId(int orderId) throws SQLException {
         String sql = """
-                SELECT payment_id, order_id, payment_method, payment_status, amount, transaction_ref, payment_date
+                SELECT payment_id, order_id, payment_method, payment_status, amount, transaction_ref,
+                       payment_date, paid_by, refunded_at
                 FROM payments
                 WHERE order_id = ?
                 """;
@@ -78,28 +80,42 @@ public class PaymentDao {
         }
     }
 
-    public boolean markPaid(Connection conn, int orderId, String transactionRef, Instant paidAt) throws SQLException {
+    /**
+     * Marks a PENDING payment PAID and records who took the cash and when.
+     */
+    public boolean markPaid(Connection conn, int orderId, String transactionRef, Instant paidAt,
+                            Integer paidBy) throws SQLException {
         String sql = """
                 UPDATE payments
-                SET payment_status = 'PAID', transaction_ref = ?, payment_date = ?
+                SET payment_status = 'PAID', transaction_ref = ?, payment_date = ?, paid_by = ?
                 WHERE order_id = ? AND payment_status = 'PENDING'
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, transactionRef);
             ps.setTimestamp(2, Timestamp.from(paidAt));
-            ps.setInt(3, orderId);
+            if (paidBy == null) {
+                ps.setNull(3, Types.INTEGER);
+            } else {
+                ps.setInt(3, paidBy);
+            }
+            ps.setInt(4, orderId);
             return ps.executeUpdate() == 1;
         }
     }
 
     /**
-     * Marks a paid order as refunded when the order is cancelled.
-     * A pending payment is left as it is: no money was taken.
+     * Marks a paid order as refunded when the order is cancelled, and records
+     * when. A pending payment is left as it is: no money was taken.
      */
-    public void markRefunded(Connection conn, int orderId) throws SQLException {
-        String sql = "UPDATE payments SET payment_status = 'REFUNDED' WHERE order_id = ? AND payment_status = 'PAID'";
+    public void markRefunded(Connection conn, int orderId, Instant refundedAt) throws SQLException {
+        String sql = """
+                UPDATE payments
+                SET payment_status = 'REFUNDED', refunded_at = ?
+                WHERE order_id = ? AND payment_status = 'PAID'
+                """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, orderId);
+            ps.setTimestamp(1, Timestamp.from(refundedAt));
+            ps.setInt(2, orderId);
             ps.executeUpdate();
         }
     }
@@ -115,6 +131,12 @@ public class PaymentDao {
         Timestamp ts = rs.getTimestamp("payment_date");
         if (ts != null) {
             payment.setPaymentDate(ts.toInstant());
+        }
+        int paidBy = rs.getInt("paid_by");
+        payment.setPaidBy(rs.wasNull() ? null : paidBy);
+        Timestamp refunded = rs.getTimestamp("refunded_at");
+        if (refunded != null) {
+            payment.setRefundedAt(refunded.toInstant());
         }
         return payment;
     }
