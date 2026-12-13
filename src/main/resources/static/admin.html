@@ -3,13 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Smart Canteen - Menu admin</title>
+    <title>Smart Canteen - Admin</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="nav" id="nav"></header>
 <main>
-    <h1>Menu admin</h1>
+    <h1>Admin</h1>
     <p class="message" id="message"></p>
 
     <section class="card">
@@ -62,6 +62,32 @@
             <tbody id="food-rows"></tbody>
         </table>
     </section>
+
+    <section class="card">
+        <h2>Staff accounts</h2>
+        <form id="staff-form">
+            <label for="staff-name">Name</label>
+            <input id="staff-name" autocomplete="off" required>
+            <label for="staff-email">Email</label>
+            <input id="staff-email" type="email" autocomplete="off" required>
+            <label for="staff-password">First password (at least 6 characters)</label>
+            <input id="staff-password" type="password" autocomplete="new-password" minlength="6" required>
+            <label for="staff-phone">Phone (optional)</label>
+            <input id="staff-phone" autocomplete="off">
+            <div class="actions">
+                <button type="submit">Create staff account</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card">
+        <h2>Staff</h2>
+        <p class="muted">Set a new password when a staff member forgets theirs.</p>
+        <table>
+            <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Password</th></tr></thead>
+            <tbody id="staff-rows"></tbody>
+        </table>
+    </section>
 </main>
 
 <script src="app.js"></script>
@@ -70,6 +96,7 @@
 
     let categories = [];
     let foods = [];
+    let staff = [];
     let editingCategory = null;
     let editingFood = null;
 
@@ -123,6 +150,42 @@
             button.addEventListener('click', () => toggleFood(Number(button.dataset.toggleFood),
                 button.dataset.available === 'true'));
         });
+    }
+
+    async function loadStaff() {
+        const users = await api('/admin/users');
+        staff = users.filter((user) => user.role === 'STAFF');
+        el('staff-rows').innerHTML = staff.length === 0
+            ? '<tr><td colspan="4" class="muted">No staff accounts yet.</td></tr>'
+            : staff.map((user) =>
+                '<tr><td>' + esc(user.name) + '</td>'
+                + '<td>' + esc(user.email) + '</td>'
+                + '<td class="muted">' + esc(user.phone || '') + '</td>'
+                + '<td><div class="actions">'
+                + '<input type="password" class="staff-pass" minlength="6" placeholder="New password"'
+                + ' data-password-for="' + user.userId + '">'
+                + '<button type="button" class="secondary" data-save-password="' + user.userId + '">Save password</button>'
+                + '</div></td></tr>').join('');
+
+        el('staff-rows').querySelectorAll('[data-save-password]').forEach((button) => {
+            button.addEventListener('click', () => saveStaffPassword(Number(button.dataset.savePassword)));
+        });
+    }
+
+    async function saveStaffPassword(userId) {
+        const input = document.querySelector('[data-password-for="' + userId + '"]');
+        const password = input ? input.value : '';
+        if (!password) {
+            message('Type the new password first.');
+            return;
+        }
+        try {
+            await api('/admin/users/' + userId + '/password', { method: 'PUT', body: { password: password } });
+            input.value = '';
+            message('Password changed for staff #' + userId + '.', 'ok');
+        } catch (error) {
+            message(error.message);
+        }
     }
 
     function fillCategorySelect(selectedId) {
@@ -188,6 +251,7 @@
         renderCategories();
         renderFoods();
         fillCategorySelect(chosen ? Number(chosen) : null);
+        await loadStaff();
     }
 
     async function deactivateCategory(categoryId) {
@@ -264,6 +328,26 @@
             }
             stopFoodEdit();
             await load();
+        } catch (error) {
+            message(error.message);
+        }
+    });
+
+    el('staff-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        try {
+            await api('/admin/users', {
+                method: 'POST',
+                body: {
+                    name: el('staff-name').value.trim(),
+                    email: el('staff-email').value.trim(),
+                    password: el('staff-password').value,
+                    phone: el('staff-phone').value.trim() || null
+                }
+            });
+            el('staff-form').reset();
+            message('Staff account created.', 'ok');
+            await loadStaff();
         } catch (error) {
             message(error.message);
         }

@@ -99,6 +99,7 @@ button.link-button {
 button.link-button:hover { background: none; text-decoration: underline; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.actions .staff-pass { width: 10rem; }
 
 .message { min-height: 1.2rem; font-size: 0.9rem; margin: 0.5rem 0 0; }
 .message.error { color: var(--bad); }

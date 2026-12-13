@@ -1,7 +1,9 @@
 package com.canteen.service;
 
 import com.canteen.dao.UserDao;
+import com.canteen.dto.CreateStaffRequest;
 import com.canteen.dto.LoginRequest;
+import com.canteen.dto.PasswordChangeRequest;
 import com.canteen.dto.RegisterRequest;
 import com.canteen.model.Role;
 import com.canteen.model.User;
@@ -11,10 +13,11 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Business logic for user registration, authentication, and current-user lookup.
+ * Business logic for user registration, authentication, and account management.
  */
 @Service
 public class AuthService {
@@ -34,32 +37,39 @@ public class AuthService {
         if (req == null) {
             throw ApiException.badRequest("Registration payload is required");
         }
-        String name = req.getName() != null ? req.getName().trim() : "";
-        String email = req.getEmail() != null ? req.getEmail().trim().toLowerCase() : "";
-        String password = req.getPassword() != null ? req.getPassword() : "";
-        String phone = req.getPhone() != null ? req.getPhone().trim() : null;
+        return createUser(req.getName(), req.getEmail(), req.getPassword(), req.getPhone(), Role.STUDENT);
+    }
 
-        if (name.isEmpty()) {
-            throw ApiException.badRequest("Name is required");
+    /** ADMIN only: makes one STAFF account with a first password. */
+    public User createStaff(CreateStaffRequest req) throws SQLException {
+        if (req == null) {
+            throw ApiException.badRequest("Staff payload is required");
         }
-        if (!EMAIL_PATTERN.matcher(email).matches()) {
-            throw ApiException.badRequest("A valid email address is required");
-        }
-        if (password.length() < 6) {
-            throw ApiException.badRequest("Password must be at least 6 characters");
-        }
-        if (userDao.existsByEmail(email)) {
-            throw ApiException.conflict("Email is already registered");
-        }
+        return createUser(req.getName(), req.getEmail(), req.getPassword(), req.getPhone(), Role.STAFF);
+    }
 
-        User user = new User();
-        user.setName(name);
-        user.setEmail(email);
-        user.setPasswordHash(passwordEncoder.encode(password));
-        user.setRole(Role.STUDENT);
-        user.setPhone(phone != null && !phone.isEmpty() ? phone : null);
+    /** ADMIN only: sets a new password on one non-ADMIN account. */
+    public User changePassword(int userId, PasswordChangeRequest req) throws SQLException {
+        if (req == null || req.getPassword() == null) {
+            throw ApiException.badRequest("Password is required");
+        }
+        String password = req.getPassword();
+        validatePassword(password);
 
-        return userDao.create(user);
+        User user = userDao.findById(userId)
+                .orElseThrow(() -> ApiException.notFound("User not found"));
+        if (user.getRole() == Role.ADMIN) {
+            throw ApiException.forbidden("An admin password cannot be changed here");
+        }
+        if (!userDao.updatePasswordHash(userId, passwordEncoder.encode(password))) {
+            throw ApiException.notFound("User not found");
+        }
+        return userDao.findById(userId).orElse(user);
+    }
+
+    /** ADMIN only: every account, so the admin can pick a staff account. */
+    public List<User> listUsers() throws SQLException {
+        return userDao.findAll();
     }
 
     public User authenticate(LoginRequest req) throws SQLException {
@@ -98,5 +108,39 @@ public class AuthService {
         user.setRole(role);
         user.setPhone(phone);
         userDao.create(user);
+    }
+
+    private User createUser(String rawName, String rawEmail, String rawPassword, String rawPhone, Role role)
+            throws SQLException {
+        String name = rawName != null ? rawName.trim() : "";
+        String email = rawEmail != null ? rawEmail.trim().toLowerCase() : "";
+        String password = rawPassword != null ? rawPassword : "";
+        String phone = rawPhone != null ? rawPhone.trim() : null;
+
+        if (name.isEmpty()) {
+            throw ApiException.badRequest("Name is required");
+        }
+        if (!EMAIL_PATTERN.matcher(email).matches()) {
+            throw ApiException.badRequest("A valid email address is required");
+        }
+        validatePassword(password);
+        if (userDao.existsByEmail(email)) {
+            throw ApiException.conflict("Email is already registered");
+        }
+
+        User user = new User();
+        user.setName(name);
+        user.setEmail(email);
+        user.setPasswordHash(passwordEncoder.encode(password));
+        user.setRole(role);
+        user.setPhone(phone != null && !phone.isEmpty() ? phone : null);
+
+        return userDao.create(user);
+    }
+
+    private void validatePassword(String password) {
+        if (password.length() < 6) {
+            throw ApiException.badRequest("Password must be at least 6 characters");
+        }
     }
 }

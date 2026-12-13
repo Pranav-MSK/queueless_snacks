@@ -66,7 +66,7 @@ The app serves plain HTML, CSS and JavaScript from `src/main/resources/static/`.
 | `menu.html` | STUDENT | Menu by category, cart, pickup date and slot, counter or online payment, place order |
 | `orders.html` | STUDENT | Own orders, paging by 20, items, payment, status history, cancel |
 | `staff.html` | STAFF, ADMIN | Queue for a date, the status steps, `NO_SHOW`, counter payment |
-| `admin.html` | ADMIN | Create and edit categories and food items, availability toggle, category deactivate and activate |
+| `admin.html` | ADMIN | Create and edit categories and food items, availability toggle, category deactivate and activate, create staff accounts, set a staff password |
 
 - `app.js` holds the shared helpers: `api` (one fetch wrapper that shows the server message), the role guard, the nav bar and the money and time format.
 - `styles.css` is the one stylesheet. No framework, no build step, no new dependency.
@@ -75,7 +75,7 @@ The app serves plain HTML, CSS and JavaScript from `src/main/resources/static/`.
 - `admin.html` reads the ADMIN lists `GET /api/admin/categories` and `GET /api/admin/foods`, because the public lists hide inactive rows and an admin must see them to activate them again.
 - Static files are sent with `Cache-Control: no-cache`, so a browser checks for a new copy on each load.
 
-## Authentication & Demo Accounts
+## Authentication & Accounts
 
 Session-cookie authentication with BCrypt password hashing is enabled under `/api/auth`:
 
@@ -97,10 +97,62 @@ Session cookie rules (`src/main/resources/application.properties`):
 - The idle timeout is 30 minutes. Each request restarts the timer, and an idle session gives 401
 - The cookie has no `Max-Age`, so it goes away when the browser closes
 
-Seeded demo accounts (created automatically on startup if missing):
-- **Admin:** `admin@canteen.local` / `admin123`
-- **Staff:** `staff@canteen.local` / `staff123`
-- **Student:** `student@canteen.local` / `student123`
+### First admin
+
+A new database has no accounts, and the app has no default password. Create the first admin once:
+
+```bash
+java -jar target/smart-canteen.jar \
+  --canteen.bootstrap.admin.email=you@example.com \
+  --canteen.bootstrap.admin.password='a-strong-password'
+```
+
+The app makes that `ADMIN` account only while the database has no admin. A later start with the same flags changes nothing. After you log in, change the password or make other staff accounts in `admin.html`. The settings are `canteen.bootstrap.admin.name`, `.email` and `.password` in `application.properties`. Keep the password out of the file and out of the commit.
+
+### Demo accounts for local work
+
+On a local machine or test database, start the app with this flag to seed the three demo accounts:
+
+```bash
+java -jar target/smart-canteen.jar --canteen.demo-data.enabled=true
+```
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Admin | `admin@canteen.local` | `admin123` |
+| Staff | `staff@canteen.local` | `staff123` |
+| Student | `student@canteen.local` | `student123` |
+
+The default is `false`, so a real deployment starts with no account that has a known password. The test suites use these demo accounts, so run them against a server started with the flag.
+
+### Remove the demo accounts from a database
+
+If a database still holds the demo rows, delete them. A demo row that placed orders cannot be deleted while the orders point to it. Delete its orders first, or keep the row.
+
+```sql
+SELECT user_id, email, role FROM users
+ WHERE email IN ('admin@canteen.local', 'staff@canteen.local', 'student@canteen.local');
+
+DELETE FROM users
+ WHERE email IN ('admin@canteen.local', 'staff@canteen.local', 'student@canteen.local')
+   AND user_id NOT IN (SELECT user_id FROM orders)
+   AND user_id NOT IN (SELECT changed_by FROM order_status_history WHERE changed_by IS NOT NULL);
+```
+
+## Account APIs
+
+ADMIN only. A staff or student session gives 403, and no session gives 401.
+
+- `GET /api/admin/users` — Every account, with safe fields only: `userId`, `name`, `email`, `role`, `phone`, `createdAt`. The password hash is never sent
+- `POST /api/admin/users` — Create one `STAFF` account (`name`, `email`, `password`, optional `phone`). Returns 201. A duplicate email gives 409, and a bad email or a password under 6 characters gives 400
+- `PUT /api/admin/users/{id}/password` — Set a new password on a `STAFF` or `STUDENT` account (`password`, at least 6 characters). Returns the account. An unknown id gives 404. An `ADMIN` target gives 403
+
+Rules:
+
+- The first admin comes from the bootstrap settings above. After that an admin makes the staff accounts. The API cannot make another admin
+- A student creates an own account on the login page. Staff and admin accounts do not come from that page
+- A password change does not end a session that the account already has open. That session stays valid until it logs out or the 30-minute idle timeout ends it
+- The login attempt limit still applies. Five wrong passwords lock the address for 15 minutes
 
 ## Menu APIs
 

@@ -82,7 +82,7 @@ const Canteen = (() => {
         } else if (user.role === 'STAFF') {
             links.push(['staff.html', 'Queue']);
         } else if (user.role === 'ADMIN') {
-            links.push(['admin.html', 'Menu admin'], ['staff.html', 'Queue']);
+            links.push(['admin.html', 'Admin'], ['staff.html', 'Queue']);
         }
         nav.innerHTML =
             '<a class="brand" href="' + HOME[user.role] + '">Smart Canteen</a>' +

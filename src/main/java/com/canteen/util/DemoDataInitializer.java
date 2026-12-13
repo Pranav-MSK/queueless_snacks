@@ -3,12 +3,16 @@ package com.canteen.util;
 import com.canteen.model.Role;
 import com.canteen.service.AuthService;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * Seeds default demo accounts (admin, staff, student) on startup if not already present.
+ * Seeds the three demo accounts (admin, staff, student) on startup if not already present.
+ * This bean loads only when canteen.demo-data.enabled=true, so a real deployment has no
+ * account with a known password.
  */
 @Component
+@ConditionalOnProperty(name = "canteen.demo-data.enabled", havingValue = "true")
 public class DemoDataInitializer implements CommandLineRunner {
 
     private final AuthService authService;
