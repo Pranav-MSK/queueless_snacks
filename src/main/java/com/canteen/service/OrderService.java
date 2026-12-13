@@ -58,6 +58,10 @@ public class OrderService {
     private static final int DEFAULT_STAFF_PAGE_SIZE = 50;
     private static final int MAX_STAFF_PAGE_SIZE = 200;
     private static final int MAX_ACTIVE_PER_SLOT = 2;
+    /** Live orders (not cancelled, not collected) one student may hold per pickup day. */
+    private static final int MAX_LIVE_PER_DAY = 2;
+    /** Largest cart, in food lines. */
+    private static final int MAX_CART_LINES = 20;
     /** How long staff keep to close a missed pickup by hand. */
     private static final Duration NO_SHOW_GRACE = Duration.ofMinutes(2);
     private static final int NO_SHOW_BATCH = 500;
@@ -146,6 +150,10 @@ public class OrderService {
                     throw ApiException.conflict("You already hold " + MAX_ACTIVE_PER_SLOT
                             + " places in this slot");
                 }
+                if (orderDao.countLiveForStudentOnDate(conn, userId, slot.getSlotDate()) >= MAX_LIVE_PER_DAY) {
+                    throw ApiException.conflict("You already hold " + MAX_LIVE_PER_DAY
+                            + " live orders for " + slot.getSlotDate());
+                }
                 orderDao.create(conn, order);
                 for (OrderItem item : items) {
                     item.setOrderId(order.getOrderId());
@@ -153,7 +161,12 @@ public class OrderService {
                 orderItemDao.createBatch(conn, items);
                 paymentDao.create(conn, buildPayment(order, paymentMethod));
                 orderStatusHistoryDao.create(conn, buildHistory(order.getOrderId(), null, OrderStatus.ACCEPTED, userId));
+                // Build the reply before the commit, on this connection. A failed
+                // read then rolls the order back too, so the student never sees
+                // an error for an order that was saved.
+                OrderDetailResponse detail = assemble(conn, order);
                 conn.commit();
+                return new Placed(detail, true);
             } catch (SQLException ex) {
                 conn.rollback();
                 // A second request with the same key can pass the first check
@@ -171,7 +184,6 @@ public class OrderService {
                 conn.setAutoCommit(true);
             }
         }
-        return new Placed(buildDetail(order.getOrderId()), true);
     }
 
     private Placed findReplay(int userId, String idempotencyKey) throws SQLException {
@@ -236,11 +248,14 @@ public class OrderService {
                     throw ApiException.conflict("Only accepted orders can be cancelled");
                 }
                 orderDao.updateStatus(conn, orderId, OrderStatus.CANCELLED);
+                order.setOrderStatus(OrderStatus.CANCELLED);
                 paymentDao.markRefunded(conn, orderId, Instant.now(clock));
                 pickupSlotDao.decrementBookedCount(conn, order.getSlotId());
                 orderStatusHistoryDao.create(conn,
                         buildHistory(orderId, OrderStatus.ACCEPTED, OrderStatus.CANCELLED, userId));
+                OrderDetailResponse detail = assemble(conn, order);
                 conn.commit();
+                return detail;
             } catch (RuntimeException | SQLException ex) {
                 conn.rollback();
                 throw ex;
@@ -248,7 +263,6 @@ public class OrderService {
                 conn.setAutoCommit(true);
             }
         }
-        return buildDetail(orderId);
     }
 
     /**
@@ -327,8 +341,11 @@ public class OrderService {
                     requirePaidPayment(conn, orderId);
                 }
                 orderDao.updateStatus(conn, orderId, target);
+                order.setOrderStatus(target);
                 orderStatusHistoryDao.create(conn, buildHistory(orderId, current, target, staffUserId));
+                OrderDetailResponse detail = assemble(conn, order);
                 conn.commit();
+                return detail;
             } catch (RuntimeException | SQLException ex) {
                 conn.rollback();
                 throw ex;
@@ -336,13 +353,7 @@ public class OrderService {
                 conn.setAutoCommit(true);
             }
         }
-        return buildDetail(orderId);
     }
-
-    /**
-     * Marks a PENDING counter payment PAID. Online payments are already paid,
-     * and a cancelled order must not take money.
-     */
     public OrderDetailResponse markCounterPaymentPaid(int staffUserId, int orderId, String paymentStatus)
             throws SQLException {
         if (paymentStatus == null || paymentStatus.trim().isEmpty()) {
@@ -362,7 +373,9 @@ public class OrderService {
                 if (!paymentDao.markPaid(conn, orderId, null, Instant.now(clock), staffUserId)) {
                     throw ApiException.conflict("Only a PENDING counter payment can be marked PAID");
                 }
+                OrderDetailResponse detail = assemble(conn, order);
                 conn.commit();
+                return detail;
             } catch (RuntimeException | SQLException ex) {
                 conn.rollback();
                 throw ex;
@@ -370,7 +383,6 @@ public class OrderService {
                 conn.setAutoCommit(true);
             }
         }
-        return buildDetail(orderId);
     }
 
     /**
@@ -464,10 +476,14 @@ public class OrderService {
         }
     }
 
-    private OrderDetailResponse buildDetail(int orderId) throws SQLException {
-        Order order = orderDao.findById(orderId)
-                .orElseThrow(() -> ApiException.notFound("Order not found"));
-        return assemble(order);
+    private OrderDetailResponse assemble(Connection conn, Order order) throws SQLException {
+        OrderDetailResponse response = new OrderDetailResponse();
+        response.setOrder(order);
+        response.setSlot(pickupSlotDao.findById(conn, order.getSlotId()).orElse(null));
+        response.setItems(orderItemDao.findByOrderId(conn, order.getOrderId()));
+        response.setPayment(paymentDao.findByOrderId(conn, order.getOrderId()).orElse(null));
+        response.setStatusHistory(orderStatusHistoryDao.findByOrderId(conn, order.getOrderId()));
+        return response;
     }
 
     private OrderDetailResponse assemble(Order order) throws SQLException {
@@ -537,6 +553,9 @@ public class OrderService {
     private List<OrderItem> buildItems(List<OrderItemRequest> requests) throws SQLException {
         if (requests == null || requests.isEmpty()) {
             throw ApiException.badRequest("Cart must contain at least one item");
+        }
+        if (requests.size() > MAX_CART_LINES) {
+            throw ApiException.badRequest("Cart can contain at most " + MAX_CART_LINES + " items");
         }
         Set<Integer> seen = new HashSet<>();
         List<OrderItem> items = new ArrayList<>();

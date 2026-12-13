@@ -51,14 +51,19 @@ public class PaymentDao {
     }
 
     public Optional<Payment> findByOrderId(int orderId) throws SQLException {
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            return findByOrderId(conn, orderId);
+        }
+    }
+
+    public Optional<Payment> findByOrderId(Connection conn, int orderId) throws SQLException {
         String sql = """
                 SELECT payment_id, order_id, payment_method, payment_status, amount, transaction_ref,
                        payment_date, paid_by, refunded_at
                 FROM payments
                 WHERE order_id = ?
                 """;
-        try (Connection conn = dbConnectionUtil.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, orderId);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();

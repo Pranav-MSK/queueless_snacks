@@ -64,7 +64,7 @@ The app serves plain HTML, CSS and JavaScript from `src/main/resources/static/`.
 | --- | --- | --- |
 | `index.html` | everyone | Log in or register a student account. A good login opens the page for the role |
 | `menu.html` | STUDENT | Menu by category, cart, pickup date and slot, counter or online payment, place order |
-| `orders.html` | STUDENT | Own orders, paging by 20, items, payment, status history, cancel |
+| `orders.html` | STUDENT | Own orders, paging by 20, items, payment, status history, cancel. Refreshes the list every 15 seconds by itself, while the tab is open and visible |
 | `staff.html` | STAFF, ADMIN | Queue for a date, the status steps, `NO_SHOW`, counter payment |
 | `admin.html` | ADMIN | Create and edit categories and food items, availability toggle, category deactivate and activate, create staff accounts, set a staff password, sales report by day and slot |
 
@@ -247,6 +247,10 @@ Rules, all checked on the server:
 - A food item must be active, available, and in an active category
 - Quantity is 1 to 20 per item, and one food id may appear only once
 - One student may hold at most 2 live (not cancelled) orders in one slot. A third gives 409, and cancelling one frees a place for a new order
+- One student may hold at most 2 live orders for one pickup day. Live means not `CANCELLED` and not `COLLECTED`; a `NO_SHOW` still counts as used. A third gives 409, and a cancel or a collect frees a place. The check runs inside the checkout transaction, under the slot lock
+- A cart may hold at most 20 food lines. Line 21 gives 400
+- One request body may carry at most 65536 bytes. More data gives 413 with the shared error body. The setting is `canteen.request.max-body-bytes` in `application.properties`
+- The reply for a placed, cancelled or staff-changed order is built inside the same transaction, before the commit. A failed read then rolls the change back, so the client never sees an error for a change that was saved
 - The slot place is reserved in the same transaction as the order, items, payment and first history row
 - A full slot gives 409 `Pickup slot is full` and no order
 - `COUNTER` starts with a `PENDING` payment. `ONLINE` with `simulatePaymentSuccess: true` starts `PAID` with a `SIM-...` reference

@@ -25,6 +25,10 @@
 
     const SIZE = 20;
     let page = 1;
+    let refreshTimer = null;
+    let refreshRunning = false;
+    let refreshFailed = false;
+    let confirmOpen = false;
 
     function statusBadge(status) {
         const kind = status === 'CANCELLED' || status === 'NO_SHOW' ? 'bad'
@@ -79,21 +83,53 @@
         });
     }
 
+    // Read the orders again in place, so a status change shows now.
+    // A failed refresh keeps the last good page and stops polling.
     async function load() {
         message('');
         try {
-            const orders = await api('/orders/my?page=' + page + '&size=' + SIZE);
-            render(orders);
-            el('page-label').textContent = 'Page ' + page;
-            el('prev').disabled = page <= 1;
-            el('next').disabled = orders.length < SIZE;
+            await refresh();
         } catch (error) {
             message(error.message);
         }
     }
 
+    async function refresh() {
+        const orders = await api('/orders/my?page=' + page + '&size=' + SIZE);
+        render(orders);
+        el('page-label').textContent = 'Page ' + page;
+        el('prev').disabled = page <= 1;
+        el('next').disabled = orders.length < SIZE;
+        return orders;
+    }
+
+    function scheduleRefresh() {
+        refreshTimer = setTimeout(async () => {
+            if (refreshRunning || refreshFailed || confirmOpen || document.hidden) {
+                scheduleRefresh();
+                return;
+            }
+            refreshRunning = true;
+            try {
+                await refresh();
+            } catch (error) {
+                refreshFailed = true;
+                if (error.status !== 401) {
+                    message(error.message);
+                }
+                return;
+            } finally {
+                refreshRunning = false;
+            }
+            scheduleRefresh();
+        }, 15000);
+    }
+
     async function cancel(orderId) {
-        if (!confirm('Cancel order #' + orderId + '?')) {
+        confirmOpen = true;
+        const ok = confirm('Cancel order #' + orderId + '?');
+        confirmOpen = false;
+        if (!ok) {
             return;
         }
         try {
@@ -112,6 +148,7 @@
         try {
             await guard('STUDENT');
             await load();
+            scheduleRefresh();
         } catch (error) {
             if (error.status !== 401) {
                 message(error.message);

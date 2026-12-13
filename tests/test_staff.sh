@@ -6,6 +6,7 @@ API="${BASE_URL}/api"
 COOKIE_STAFF=$(mktemp)
 COOKIE_ADMIN=$(mktemp)
 COOKIE_STUDENT=$(mktemp)
+COOKIE_STUDENT2=$(mktemp)
 RESP_FILE=$(mktemp)
 SLOT_FILE=$(mktemp)
 FOOD_FILE=$(mktemp)
@@ -13,6 +14,7 @@ FOOD_FILE=$(mktemp)
 RUN_ID="$(date +%s)_$$"
 TEST_DATE=$(date -d "+6 days" +%F)
 EMAIL_A="staff_test_a_${RUN_ID}@canteen.local"
+EMAIL_B="staff_test_b_${RUN_ID}@canteen.local"
 
 DB_HOST="${DB_HOST:-127.0.0.1}"
 DB_PORT="${DB_PORT:-3306}"
@@ -55,7 +57,7 @@ SQL
 }
 
 cleanup() {
-    rm -f "$COOKIE_STAFF" "$COOKIE_ADMIN" "$COOKIE_STUDENT" \
+    rm -f "$COOKIE_STAFF" "$COOKIE_ADMIN" "$COOKIE_STUDENT" "$COOKIE_STUDENT2" \
         "$RESP_FILE" "$SLOT_FILE" "$FOOD_FILE"
     db_cleanup
 }
@@ -116,6 +118,8 @@ call PUT /staff/orders/1/payment 401 '{"paymentStatus":"PAID"}'
 echo "[Staff] 2. Student calls -> 403"
 register "$EMAIL_A" "Staff Test A"
 login "$EMAIL_A" secret123 "$COOKIE_STUDENT"
+register "$EMAIL_B" "Staff Test B"
+login "$EMAIL_B" secret123 "$COOKIE_STUDENT2"
 call GET "/staff/orders?date=${TEST_DATE}" 403 "" "$COOKIE_STUDENT"
 call PUT /staff/orders/1/status 403 '{"status":"PREPARING"}' "$COOKIE_STUDENT"
 call PUT /staff/orders/1/payment 403 '{"paymentStatus":"PAID"}' "$COOKIE_STUDENT"
@@ -333,7 +337,7 @@ PY
 )
 MULTI_ITEMS="[{\"foodId\":${FOOD_2A},\"quantity\":2},{\"foodId\":${FOOD_2B},\"quantity\":1}]"
 MULTI_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_D},\"paymentMethod\":\"COUNTER\",\"items\":${MULTI_ITEMS}}"
-call POST /orders 201 "$MULTI_BODY" "$COOKIE_STUDENT"
+call POST /orders 201 "$MULTI_BODY" "$COOKIE_STUDENT2"
 MULTI_ORDER_ID=$(json_value order.orderId)
 call GET "/staff/orders?date=${TEST_DATE}" 200
 python3 - "$RESP_FILE" "$MULTI_ORDER_ID" "$ORDER_ID" <<'PY'
@@ -381,7 +385,7 @@ PY
 
 echo "[Staff] 19. NO_SHOW closes an open order only after its slot ends"
 NO_SHOW_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_E},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}"
-call POST /orders 201 "$NO_SHOW_BODY" "$COOKIE_STUDENT"
+call POST /orders 201 "$NO_SHOW_BODY" "$COOKIE_STUDENT2"
 NO_SHOW_ORDER_ID=$(json_value order.orderId)
 call PUT "/staff/orders/${NO_SHOW_ORDER_ID}/status" 409 '{"status":"NO_SHOW"}'
 python3 - "$RESP_FILE" <<'PY'
@@ -417,7 +421,7 @@ PY
     echo "[Staff] 19b. A ready order may also become a no-show"
     call PUT "/staff/orders/${MULTI_ORDER_ID}/status" 200 '{"status":"NO_SHOW"}'
     test "$(json_value order.orderStatus)" = "NO_SHOW"
-    call GET "/orders/${MULTI_ORDER_ID}" 200 "" "$COOKIE_STUDENT"
+    call GET "/orders/${MULTI_ORDER_ID}" 200 "" "$COOKIE_STUDENT2"
     python3 - "$RESP_FILE" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))

@@ -7,11 +7,13 @@ RUN_ID="$(date +%s)_$$"
 TEST_DATE=$(date -d "+8 days" +%F)
 DAY2_DATE=$(date -d "+9 days" +%F)
 EMAIL="report_test_${RUN_ID}@canteen.local"
+EMAIL2="report_test2_${RUN_ID}@canteen.local"
 RESP_FILE=$(mktemp)
 SLOT_FILE=$(mktemp)
 COOKIE_STUDENT=$(mktemp)
 COOKIE_STAFF=$(mktemp)
 COOKIE_ADMIN=$(mktemp)
+COOKIE_STUDENT2=$(mktemp)
 
 DB_HOST="${DB_HOST:-127.0.0.1}"
 DB_PORT="${DB_PORT:-3306}"
@@ -31,11 +33,11 @@ db_cleanup() {
     if ! mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" <<SQL
 DELETE o FROM orders o
   JOIN users u ON u.user_id = o.user_id
- WHERE u.email = '${EMAIL}';
+ WHERE u.email IN ('${EMAIL}', '${EMAIL2}');
 DELETE FROM pickup_slots
  WHERE slot_date IN ('${TEST_DATE}', '${DAY2_DATE}')
    AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
-DELETE FROM users WHERE email = '${EMAIL}';
+DELETE FROM users WHERE email IN ('${EMAIL}', '${EMAIL2}');
 SQL
     then
         echo "[Report] Skipped test data cleanup: cannot connect to ${DB_NAME} at ${DB_HOST}:${DB_PORT}"
@@ -46,7 +48,7 @@ SQL
 }
 
 cleanup() {
-    rm -f "$RESP_FILE" "$SLOT_FILE" "$COOKIE_STUDENT" "$COOKIE_STAFF" "$COOKIE_ADMIN"
+    rm -f "$RESP_FILE" "$SLOT_FILE" "$COOKIE_STUDENT" "$COOKIE_STAFF" "$COOKIE_ADMIN" "$COOKIE_STUDENT2"
     db_cleanup
 }
 trap cleanup EXIT
@@ -93,6 +95,10 @@ code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST -H "Content-Type: appli
     -d "{\"name\":\"Report Test\",\"email\":\"${EMAIL}\",\"password\":\"secret123\"}" "${API}/auth/register")
 test "$code" = "201"
 login "$EMAIL" secret123 "$COOKIE_STUDENT"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST -H "Content-Type: application/json" \
+    -d "{\"name\":\"Report Test 2\",\"email\":\"${EMAIL2}\",\"password\":\"secret123\"}" "${API}/auth/register")
+test "$code" = "201"
+login "$EMAIL2" secret123 "$COOKIE_STUDENT2"
 call GET "/admin/report?from=${TEST_DATE}&to=${TEST_DATE}" 403 "" "$COOKIE_STUDENT"
 login staff@canteen.local staff123 "$COOKIE_STAFF"
 call GET "/admin/report?from=${TEST_DATE}&to=${TEST_DATE}" 403 "" "$COOKIE_STAFF"
@@ -138,7 +144,7 @@ ONLINE_ID=$(json_value order.orderId)
 ONLINE_TOTAL=$(json_value order.totalAmount)
 call POST /orders 201 "{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_A},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS}}" "$COOKIE_STUDENT"
 COUNTER_ID=$(json_value order.orderId)
-call POST /orders 201 "{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_B},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS}}" "$COOKIE_STUDENT"
+call POST /orders 201 "{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_B},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS}}" "$COOKIE_STUDENT2"
 CANCEL_ID=$(json_value order.orderId)
 call POST /orders 201 "{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_C},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS}}" "$COOKIE_STUDENT"
 OPEN_ID=$(json_value order.orderId)
@@ -156,7 +162,7 @@ call PUT "/staff/orders/${COUNTER_ID}/status" 200 '{"status":"READY_FOR_PICKUP"}
 call PUT "/staff/orders/${COUNTER_ID}/status" 200 '{"status":"COLLECTED"}' "$COOKIE_STAFF"
 
 echo "[Report] 7. Cancel the third order; keep the day-2 counter order open; refund the day-2 online order"
-call PUT "/orders/${CANCEL_ID}/cancel" 200 "" "$COOKIE_STUDENT"
+call PUT "/orders/${CANCEL_ID}/cancel" 200 "" "$COOKIE_STUDENT2"
 call PUT "/orders/${REFUND_ID}/cancel" 200 "" "$COOKIE_STUDENT"
 
 echo "[Report] 8. Day totals, slot totals and the range total match the five orders"

@@ -48,13 +48,18 @@ public class PickupSlotDao {
     }
 
     public Optional<PickupSlot> findById(int slotId) throws SQLException {
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            return findById(conn, slotId);
+        }
+    }
+
+    public Optional<PickupSlot> findById(Connection conn, int slotId) throws SQLException {
         String sql = """
                 SELECT slot_id, slot_date, start_time, end_time, max_capacity, booked_count
                 FROM pickup_slots
                 WHERE slot_id = ?
                 """;
-        try (Connection conn = dbConnectionUtil.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, slotId);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
