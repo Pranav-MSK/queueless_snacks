@@ -288,7 +288,7 @@ public class OrderService {
      * Marks a PENDING counter payment PAID. Online payments are already paid,
      * and a cancelled order must not take money.
      */
-    public OrderDetailResponse markCounterPaymentPaid(int staffUserId, int orderId, String paymentStatus) throws SQLException {
+    public OrderDetailResponse markCounterPaymentPaid(int orderId, String paymentStatus) throws SQLException {
         if (paymentStatus == null || paymentStatus.trim().isEmpty()) {
             throw ApiException.badRequest("paymentStatus is required");
         }

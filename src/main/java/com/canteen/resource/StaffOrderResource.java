@@ -59,8 +59,7 @@ public class StaffOrderResource {
                                                              @RequestBody StaffPaymentRequest request,
                                                              HttpServletRequest httpRequest) throws SQLException {
         HttpSession session = httpRequest.getSession(false);
-        int staffUserId = sessionAuthHelper.requireUserId(session);
         sessionAuthHelper.requireRole(session, Role.STAFF, Role.ADMIN);
-        return ResponseEntity.ok(orderService.markCounterPaymentPaid(staffUserId, orderId, request.getPaymentStatus()));
+        return ResponseEntity.ok(orderService.markCounterPaymentPaid(orderId, request.getPaymentStatus()));
     }
 }
