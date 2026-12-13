@@ -113,5 +113,7 @@ data = json.load(open(sys.argv[1]))
 assert isinstance(data, list) and data, data
 assert all("active" in row for row in data), data
 PY
+page /admin.html "id=\"report-day-rows\""
+page /admin.html "id=\"report-slot-rows\""
 
 echo "[UI] PASS"

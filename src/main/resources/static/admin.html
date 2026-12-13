@@ -88,11 +88,42 @@
             <tbody id="staff-rows"></tbody>
         </table>
     </section>
+
+    <section class="card">
+        <h2>Sales report</h2>
+        <p class="muted">Orders count on their pickup day. Paid money is what stayed paid, pending money is a pending payment on an order that is not cancelled or a no-show, and refunded money went back.</p>
+        <form id="report-form">
+            <label for="report-from">From</label>
+            <input id="report-from" type="date" required>
+            <label for="report-to">To</label>
+            <input id="report-to" type="date" required>
+            <div class="actions">
+                <button type="submit">Show report</button>
+            </div>
+        </form>
+        <div id="report-summary"></div>
+    </section>
+
+    <section class="card">
+        <h2>Sales by day</h2>
+        <table>
+            <thead><tr><th>Day</th><th>Orders</th><th>Collected</th><th>No-shows</th><th>Cancelled</th><th>Open</th><th>Paid</th><th>Pending</th><th>Refunded</th></tr></thead>
+            <tbody id="report-day-rows"></tbody>
+        </table>
+    </section>
+
+    <section class="card">
+        <h2>Sales by slot</h2>
+        <table>
+            <thead><tr><th>Day</th><th>Slot</th><th>Booked / capacity</th><th>Orders</th><th>Collected</th><th>No-shows</th><th>Cancelled</th><th>Open</th><th>Paid</th><th>Pending</th><th>Refunded</th></tr></thead>
+            <tbody id="report-slot-rows"></tbody>
+        </table>
+    </section>
 </main>
 
 <script src="app.js"></script>
 <script>
-    const { el, esc, money, api, guard, message } = Canteen;
+    const { el, esc, money, time, api, guard, message, today } = Canteen;
 
     let categories = [];
     let foods = [];
@@ -186,6 +217,43 @@
         } catch (error) {
             message(error.message);
         }
+    }
+
+    function totalsCells(totals) {
+        return '<td>' + totals.orderCount + '</td><td>' + totals.collectedCount + '</td>'
+            + '<td>' + totals.noShowCount + '</td><td>' + totals.cancelledCount + '</td>'
+            + '<td>' + totals.openCount + '</td><td>' + money(totals.paidAmount) + '</td>'
+            + '<td>' + money(totals.pendingAmount) + '</td><td>' + money(totals.refundedAmount) + '</td>';
+    }
+
+    function renderReport(report) {
+        const totals = report.totals;
+        el('report-summary').innerHTML =
+            '<p class="total"><span>Total paid</span><span>' + money(totals.paidAmount) + '</span></p>'
+            + '<p class="line"><span>Paid online</span><span>' + money(totals.onlinePaidAmount) + '</span></p>'
+            + '<p class="line"><span>Paid at the counter</span><span>' + money(totals.counterPaidAmount) + '</span></p>'
+            + '<p class="line"><span>Refunded</span><span>' + money(totals.refundedAmount) + '</span></p>';
+
+        el('report-day-rows').innerHTML = report.byDay.length === 0
+            ? '<tr><td colspan="9" class="muted">No days in this range.</td></tr>'
+            : report.byDay.map((row) =>
+                '<tr><td>' + esc(row.date) + '</td>' + totalsCells(row.totals) + '</tr>').join('');
+
+        el('report-slot-rows').innerHTML = report.bySlot.length === 0
+            ? '<tr><td colspan="11" class="muted">No slots with orders in this range.</td></tr>'
+            : report.bySlot.map((row) =>
+                '<tr><td>' + esc(row.slotDate) + '</td>'
+                + '<td>' + esc(time(row.startTime)) + ' - ' + esc(time(row.endTime)) + '</td>'
+                + '<td>' + row.bookedCount + ' / ' + row.maxCapacity + '</td>'
+                + totalsCells(row.totals) + '</tr>').join('');
+    }
+
+    async function loadReport() {
+        const from = el('report-from').value || today();
+        const to = el('report-to').value || from;
+        const report = await api('/admin/report?from=' + encodeURIComponent(from)
+            + '&to=' + encodeURIComponent(to));
+        renderReport(report);
     }
 
     function fillCategorySelect(selectedId) {
@@ -353,13 +421,29 @@
         }
     });
 
+    el('report-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (el('report-from').value > el('report-to').value) {
+            message('From must be on or before To.');
+            return;
+        }
+        try {
+            await loadReport();
+        } catch (error) {
+            message(error.message);
+        }
+    });
+
     el('category-cancel').addEventListener('click', stopCategoryEdit);
     el('food-cancel').addEventListener('click', stopFoodEdit);
 
     (async () => {
         try {
             await guard('ADMIN');
+            el('report-from').value = today();
+            el('report-to').value = today();
             await load();
+            await loadReport();
             stopCategoryEdit();
             stopFoodEdit();
         } catch (error) {

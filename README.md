@@ -66,7 +66,7 @@ The app serves plain HTML, CSS and JavaScript from `src/main/resources/static/`.
 | `menu.html` | STUDENT | Menu by category, cart, pickup date and slot, counter or online payment, place order |
 | `orders.html` | STUDENT | Own orders, paging by 20, items, payment, status history, cancel |
 | `staff.html` | STAFF, ADMIN | Queue for a date, the status steps, `NO_SHOW`, counter payment |
-| `admin.html` | ADMIN | Create and edit categories and food items, availability toggle, category deactivate and activate, create staff accounts, set a staff password |
+| `admin.html` | ADMIN | Create and edit categories and food items, availability toggle, category deactivate and activate, create staff accounts, set a staff password, sales report by day and slot |
 
 - `app.js` holds the shared helpers: `api` (one fetch wrapper that shows the server message), the role guard, the nav bar and the money and time format.
 - `styles.css` is the one stylesheet. No framework, no build step, no new dependency.
@@ -153,6 +153,32 @@ Rules:
 - A student creates an own account on the login page. Staff and admin accounts do not come from that page
 - A password change does not end a session that the account already has open. That session stays valid until it logs out or the 30-minute idle timeout ends it
 - The login attempt limit still applies. Five wrong passwords lock the address for 15 minutes
+
+## Admin Report API
+
+ADMIN only. A student or staff session gives 403, and no session gives 401.
+
+- `GET /api/admin/report?from=YYYY-MM-DD&to=YYYY-MM-DD` — Sales report. One missing date means the other, and both missing means today. The range can be at most 366 days; a wider range, a bad date, or `from` after `to` gives 400
+
+  ```json
+  {
+    "from": "2026-12-18", "to": "2026-12-18",
+    "totals": { "orderCount": 3, "collectedCount": 2, "noShowCount": 0, "cancelledCount": 1, "openCount": 0, "paidAmount": 180.00, "pendingAmount": 0.00, "refundedAmount": 0.00, "onlinePaidAmount": 90.00, "counterPaidAmount": 90.00 },
+    "byDay": [{ "date": "2026-12-18", "totals": { "orderCount": 3, "collectedCount": 2 } }],
+    "bySlot": [{ "slotId": 412, "slotDate": "2026-12-18", "startTime": "08:00:00", "bookedCount": 2, "totals": { "orderCount": 2, "collectedCount": 2 } }]
+  }
+  ```
+
+  Rules:
+
+  - An order counts on its pickup day: the `slot_date` of its slot in `pickup_slots`, not on the day it was placed
+  - `collectedCount`, `cancelledCount`, `noShowCount`, and `openCount` (`ACCEPTED`, `PREPARING`, `READY_FOR_PICKUP`) are the order statuses. The four counts sum to `orderCount`
+  - `paidAmount` is the sum of the `PAID` payments. A PAID no-show counts here, because that money stayed. `paidAmount` is `onlinePaidAmount` plus `counterPaidAmount`
+  - `pendingAmount` is the sum of `PENDING` payments on orders that are not `CANCELLED` or `NO_SHOW` — money that can still be taken at the counter. A cancelled order's payment is gone, so it does not count
+  - `refundedAmount` is the sum of `REFUNDED` payments: paid orders that were cancelled
+  - Every day in the range has a row in `byDay`, with zeros when the day has no orders. `bySlot` holds only slots that hold at least one order. `bookedCount` is the slot counter, so it counts every order except the cancelled ones
+  - The query filters orders by order status, which the `idx_orders_status` index serves, and bounds the join by the slot date. So one report reads the orders of the days in the range only
+  - `admin.html` shows the totals, paid online, paid at the counter and refunded, then the by-day and by-slot tables. It asks for today on load
 
 ## Menu APIs
 

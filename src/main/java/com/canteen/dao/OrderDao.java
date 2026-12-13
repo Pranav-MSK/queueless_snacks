@@ -1,5 +1,6 @@
 package com.canteen.dao;
 
+import com.canteen.dto.SalesReportResponse;
 import com.canteen.dto.StaffOrderSummary;
 import com.canteen.dto.StaffQueueItem;
 import com.canteen.model.Order;
@@ -274,6 +275,107 @@ public class OrderDao {
             }
         }
         return queue;
+    }
+
+    /**
+     * Report rows per pickup day in a slot-date range. The status list matches
+     * idx_orders_status, and the slot-date range bounds the join, so the
+     * database reads the orders of those days only.
+     */
+    public List<SalesReportResponse.DayRow> findReportByDay(LocalDate from, LocalDate to) throws SQLException {
+        String sql = """
+                SELECT s.slot_date, """ + REPORT_SUMS + """
+                FROM orders o
+                JOIN pickup_slots s ON s.slot_id = o.slot_id
+                LEFT JOIN payments p ON p.order_id = o.order_id
+                WHERE o.order_status IN ('ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COLLECTED', 'CANCELLED', 'NO_SHOW')
+                  AND s.slot_date BETWEEN ? AND ?
+                GROUP BY s.slot_date
+                ORDER BY s.slot_date
+                """;
+        List<SalesReportResponse.DayRow> rows = new ArrayList<>();
+        try (Connection conn = dbConnectionUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setDate(1, Date.valueOf(from));
+            ps.setDate(2, Date.valueOf(to));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    rows.add(new SalesReportResponse.DayRow(rs.getDate("slot_date").toLocalDate(), mapTotals(rs)));
+                }
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * Report rows per pickup slot in a slot-date range, for slots that hold orders.
+     * bookedCount is the live slot counter; it counts every order that is not cancelled.
+     */
+    public List<SalesReportResponse.SlotRow> findReportBySlot(LocalDate from, LocalDate to) throws SQLException {
+        String sql = """
+                SELECT s.slot_id, s.slot_date, s.start_time, s.end_time, s.max_capacity, s.booked_count, """
+                + REPORT_SUMS + """
+                FROM orders o
+                JOIN pickup_slots s ON s.slot_id = o.slot_id
+                LEFT JOIN payments p ON p.order_id = o.order_id
+                WHERE o.order_status IN ('ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COLLECTED', 'CANCELLED', 'NO_SHOW')
+                  AND s.slot_date BETWEEN ? AND ?
+                GROUP BY s.slot_id, s.slot_date, s.start_time, s.end_time, s.max_capacity, s.booked_count
+                ORDER BY s.slot_date, s.start_time, s.slot_id
+                """;
+        List<SalesReportResponse.SlotRow> rows = new ArrayList<>();
+        try (Connection conn = dbConnectionUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setDate(1, Date.valueOf(from));
+            ps.setDate(2, Date.valueOf(to));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    rows.add(new SalesReportResponse.SlotRow(
+                            rs.getInt("slot_id"),
+                            rs.getDate("slot_date").toLocalDate(),
+                            rs.getTime("start_time").toLocalTime(),
+                            rs.getTime("end_time").toLocalTime(),
+                            rs.getInt("max_capacity"),
+                            rs.getInt("booked_count"),
+                            mapTotals(rs)));
+                }
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * The shared sums of both report queries. Pending money counts only orders
+     * that can still be paid for: a cancelled or no-show order takes no counter
+     * payment, so its PENDING row is not money still to take. Paid money counts
+     * every PAID payment, a paid no-show included, because that cash stayed.
+     */
+    private static final String REPORT_SUMS = """
+            COUNT(*) AS order_count,
+            SUM(o.order_status = 'COLLECTED') AS collected_count,
+            SUM(o.order_status = 'NO_SHOW') AS no_show_count,
+            SUM(o.order_status = 'CANCELLED') AS cancelled_count,
+            SUM(o.order_status IN ('ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP')) AS open_count,
+            COALESCE(SUM(CASE WHEN p.payment_status = 'PAID' THEN p.amount END), 0) AS paid_amount,
+            COALESCE(SUM(CASE WHEN p.payment_status = 'PENDING'
+                               AND o.order_status NOT IN ('CANCELLED', 'NO_SHOW') THEN p.amount END), 0) AS pending_amount,
+            COALESCE(SUM(CASE WHEN p.payment_status = 'REFUNDED' THEN p.amount END), 0) AS refunded_amount,
+            COALESCE(SUM(CASE WHEN p.payment_status = 'PAID' AND p.payment_method = 'ONLINE' THEN p.amount END), 0) AS online_paid_amount,
+            COALESCE(SUM(CASE WHEN p.payment_status = 'PAID' AND p.payment_method = 'COUNTER' THEN p.amount END), 0) AS counter_paid_amount
+            """;
+
+    private SalesReportResponse.Totals mapTotals(ResultSet rs) throws SQLException {
+        return new SalesReportResponse.Totals(
+                rs.getLong("order_count"),
+                rs.getLong("collected_count"),
+                rs.getLong("no_show_count"),
+                rs.getLong("cancelled_count"),
+                rs.getLong("open_count"),
+                rs.getBigDecimal("paid_amount"),
+                rs.getBigDecimal("pending_amount"),
+                rs.getBigDecimal("refunded_amount"),
+                rs.getBigDecimal("online_paid_amount"),
+                rs.getBigDecimal("counter_paid_amount"));
     }
 
     public boolean updateStatus(Connection conn, int orderId, OrderStatus newStatus) throws SQLException {
