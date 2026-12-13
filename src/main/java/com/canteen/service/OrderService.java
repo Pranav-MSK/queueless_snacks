@@ -8,6 +8,7 @@ import com.canteen.dao.PickupSlotDao;
 import com.canteen.dto.CheckoutRequest;
 import com.canteen.dto.OrderDetailResponse;
 import com.canteen.dto.OrderItemRequest;
+import com.canteen.dto.StaffOrderSummary;
 import com.canteen.model.FoodItem;
 import com.canteen.model.Order;
 import com.canteen.model.OrderItem;
@@ -29,11 +30,14 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -49,6 +53,12 @@ public class OrderService {
 
     private static final int MAX_QUANTITY = 20;
     private static final int MAX_ACTIVE_PER_SLOT = 2;
+
+    /** The only order status steps staff may make. */
+    private static final Map<OrderStatus, OrderStatus> NEXT_STATUS = Map.of(
+            OrderStatus.ACCEPTED, OrderStatus.PREPARING,
+            OrderStatus.PREPARING, OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.READY_FOR_PICKUP, OrderStatus.COLLECTED);
 
     /**
      * One checkout result. A repeated key returns `created = false`.
@@ -228,6 +238,94 @@ public class OrderService {
             }
         }
         return buildDetail(orderId);
+    }
+
+    /**
+     * Staff queue for one pickup date. A missing date means today.
+     * The list holds every order for that date, cancelled ones included.
+     */
+    public List<StaffOrderSummary> staffQueue(String dateParam) throws SQLException {
+        LocalDate date = LocalDate.now(clock);
+        if (dateParam != null && !dateParam.trim().isEmpty()) {
+            try {
+                date = LocalDate.parse(dateParam.trim());
+            } catch (DateTimeParseException ex) {
+                throw ApiException.badRequest("date must be YYYY-MM-DD");
+            }
+        }
+        return orderDao.findStaffQueue(date);
+    }
+
+    /**
+     * Moves an order one step: ACCEPTED, PREPARING, READY_FOR_PICKUP, COLLECTED.
+     * The row lock stops two staff clicks from writing two history rows.
+     */
+    public OrderDetailResponse updateOrderStatus(int staffUserId, int orderId, String status) throws SQLException {
+        OrderStatus target = parseStaffStatus(status);
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                Order order = orderDao.findByIdForUpdate(conn, orderId)
+                        .orElseThrow(() -> ApiException.notFound("Order not found"));
+                OrderStatus current = order.getOrderStatus();
+                if (NEXT_STATUS.get(current) != target) {
+                    throw ApiException.conflict("Cannot move an order from " + current + " to " + target);
+                }
+                orderDao.updateStatus(conn, orderId, target);
+                orderStatusHistoryDao.create(conn, buildHistory(orderId, current, target, staffUserId));
+                conn.commit();
+            } catch (RuntimeException | SQLException ex) {
+                conn.rollback();
+                throw ex;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        }
+        return buildDetail(orderId);
+    }
+
+    /**
+     * Marks a PENDING counter payment PAID. Online payments are already paid,
+     * and a cancelled order must not take money.
+     */
+    public OrderDetailResponse markCounterPaymentPaid(int staffUserId, int orderId, String paymentStatus) throws SQLException {
+        if (paymentStatus == null || paymentStatus.trim().isEmpty()) {
+            throw ApiException.badRequest("paymentStatus is required");
+        }
+        if (!"PAID".equalsIgnoreCase(paymentStatus.trim())) {
+            throw ApiException.badRequest("paymentStatus must be PAID");
+        }
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                Order order = orderDao.findByIdForUpdate(conn, orderId)
+                        .orElseThrow(() -> ApiException.notFound("Order not found"));
+                if (order.getOrderStatus() == OrderStatus.CANCELLED) {
+                    throw ApiException.conflict("A cancelled order cannot take a payment");
+                }
+                if (!paymentDao.markPaid(conn, orderId, null)) {
+                    throw ApiException.conflict("Only a PENDING counter payment can be marked PAID");
+                }
+                conn.commit();
+            } catch (RuntimeException | SQLException ex) {
+                conn.rollback();
+                throw ex;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        }
+        return buildDetail(orderId);
+    }
+
+    private OrderStatus parseStaffStatus(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            throw ApiException.badRequest("status is required");
+        }
+        try {
+            return OrderStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("status must be PREPARING, READY_FOR_PICKUP or COLLECTED");
+        }
     }
 
     private OrderDetailResponse buildDetail(int orderId) throws SQLException {
