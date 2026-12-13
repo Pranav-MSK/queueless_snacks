@@ -55,6 +55,12 @@ public class OrderStatusHistoryDao {
     }
 
     public List<OrderStatusHistory> findByOrderId(int orderId) throws SQLException {
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            return findByOrderId(conn, orderId);
+        }
+    }
+
+    public List<OrderStatusHistory> findByOrderId(Connection conn, int orderId) throws SQLException {
         String sql = """
                 SELECT history_id, order_id, old_status, new_status, changed_by, changed_at
                 FROM order_status_history
@@ -62,8 +68,7 @@ public class OrderStatusHistoryDao {
                 ORDER BY changed_at ASC, history_id ASC
                 """;
         List<OrderStatusHistory> list = new ArrayList<>();
-        try (Connection conn = dbConnectionUtil.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, orderId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {

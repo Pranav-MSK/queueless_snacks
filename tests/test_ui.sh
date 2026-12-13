@@ -115,5 +115,6 @@ assert all("active" in row for row in data), data
 PY
 page /admin.html "id=\"report-day-rows\""
 page /admin.html "id=\"report-slot-rows\""
+page /orders.html "scheduleRefresh"
 
 echo "[UI] PASS"

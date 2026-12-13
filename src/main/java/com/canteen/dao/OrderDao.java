@@ -157,6 +157,28 @@ public class OrderDao {
         }
     }
 
+    /**
+     * Counts the live orders one student holds for one pickup day. Live means
+     * not cancelled and not collected. A collected order is done, so it frees
+     * the daily place. No-show orders still count: the place was used.
+     */
+    public int countLiveForStudentOnDate(Connection conn, int userId, LocalDate date) throws SQLException {
+        String sql = """
+                SELECT COUNT(*)
+                FROM orders o
+                JOIN pickup_slots s ON s.slot_id = o.slot_id
+                WHERE o.user_id = ? AND s.slot_date = ?
+                  AND o.order_status NOT IN ('CANCELLED', 'COLLECTED')
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            ps.setDate(2, Date.valueOf(date));
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
     public List<Order> findByUserId(int userId, int limit, long offset) throws SQLException {
         String sql = """
                 SELECT order_id, user_id, slot_id, order_type, order_date, total_amount, order_status

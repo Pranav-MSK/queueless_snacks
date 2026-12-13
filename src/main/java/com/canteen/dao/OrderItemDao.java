@@ -43,6 +43,12 @@ public class OrderItemDao {
     }
 
     public List<OrderItem> findByOrderId(int orderId) throws SQLException {
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            return findByOrderId(conn, orderId);
+        }
+    }
+
+    public List<OrderItem> findByOrderId(Connection conn, int orderId) throws SQLException {
         String sql = """
                 SELECT order_item_id, order_id, food_id, food_name_snapshot, quantity, unit_price, subtotal
                 FROM order_items
@@ -50,8 +56,7 @@ public class OrderItemDao {
                 ORDER BY order_item_id
                 """;
         List<OrderItem> items = new ArrayList<>();
-        try (Connection conn = dbConnectionUtil.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, orderId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
