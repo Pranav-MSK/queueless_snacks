@@ -140,12 +140,11 @@ PY
 # Fail if any slot's booked_count is not the number of its live orders.
 # This catches a place that was lost or released twice.
 check_slot_counts() {
-    local bad details
-    bad=$(db "SELECT COUNT(*) FROM pickup_slots s WHERE s.booked_count <> (SELECT COUNT(*) FROM orders o WHERE o.slot_id = s.slot_id AND o.order_status <> 'CANCELLED');")
-    if [ "$bad" != "0" ]; then
-        details=$(db "SELECT s.slot_id, s.booked_count, (SELECT COUNT(*) FROM orders o WHERE o.slot_id = s.slot_id AND o.order_status <> 'CANCELLED') FROM pickup_slots s WHERE s.booked_count <> (SELECT COUNT(*) FROM orders o WHERE o.slot_id = s.slot_id AND o.order_status <> 'CANCELLED') LIMIT 5;")
-        echo "FAILED: ${bad} slot(s) have booked_count different from their live orders (slot, booked, live):"
-        echo "$details"
+    local bad
+    bad=$(db "SELECT s.slot_id, s.booked_count, (SELECT COUNT(*) FROM orders o WHERE o.slot_id = s.slot_id AND o.order_status <> 'CANCELLED') FROM pickup_slots s WHERE s.booked_count <> (SELECT COUNT(*) FROM orders o WHERE o.slot_id = s.slot_id AND o.order_status <> 'CANCELLED') LIMIT 5;")
+    if [ -n "$bad" ]; then
+        echo "FAILED: slot(s) have booked_count different from their live orders (slot, booked, live):"
+        echo "$bad"
         exit 1
     fi
 }
