@@ -64,6 +64,19 @@
     </section>
 
     <section class="card">
+        <h2>Change my password</h2>
+        <form id="own-password-form">
+            <label for="password-current">Current password</label>
+            <input id="password-current" type="password" autocomplete="current-password" required>
+            <label for="password-new">New password (at least 6 characters)</label>
+            <input id="password-new" type="password" autocomplete="new-password" minlength="6" required>
+            <div class="actions">
+                <button type="submit">Change password</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card">
         <h2>Staff accounts</h2>
         <form id="staff-form">
             <label for="staff-name">Name</label>
@@ -429,6 +442,20 @@
         }
         try {
             await loadReport();
+        } catch (error) {
+            message(error.message);
+        }
+    });
+
+    el('own-password-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        try {
+            await api('/auth/password', { method: 'PUT', body: {
+                currentPassword: el('password-current').value,
+                password: el('password-new').value
+            }});
+            el('own-password-form').reset();
+            message('Your password is changed. Other open sessions have stopped.', 'ok');
         } catch (error) {
             message(error.message);
         }

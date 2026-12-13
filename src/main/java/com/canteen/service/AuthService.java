@@ -48,6 +48,30 @@ public class AuthService {
         return createUser(req.getName(), req.getEmail(), req.getPassword(), req.getPhone(), Role.STAFF);
     }
 
+    /**
+     * A logged-in user changes their own password after giving the old one.
+     * The password version rises, so every other open session of this user
+     * stops at once; the caller refreshes this session right after.
+     */
+    public User changeOwnPassword(int userId, PasswordChangeRequest req) throws SQLException {
+        if (req == null || req.getPassword() == null) {
+            throw ApiException.badRequest("New password is required");
+        }
+        if (req.getCurrentPassword() == null || req.getCurrentPassword().isEmpty()) {
+            throw ApiException.badRequest("Current password is required");
+        }
+        validatePassword(req.getPassword());
+        User user = userDao.findById(userId)
+                .orElseThrow(() -> ApiException.unauthorized("Authentication required"));
+        if (!passwordEncoder.matches(req.getCurrentPassword(), user.getPasswordHash())) {
+            throw ApiException.unauthorized("Current password is wrong");
+        }
+        if (!userDao.updatePasswordHash(userId, passwordEncoder.encode(req.getPassword()))) {
+            throw ApiException.unauthorized("User account no longer exists");
+        }
+        return userDao.findById(userId).orElse(user);
+    }
+
     /** ADMIN only: sets a new password on one non-ADMIN account. */
     public User changePassword(int userId, PasswordChangeRequest req) throws SQLException {
         if (req == null || req.getPassword() == null) {

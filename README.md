@@ -147,11 +147,15 @@ ADMIN only. A staff or student session gives 403, and no session gives 401.
 - `POST /api/admin/users` — Create one `STAFF` account (`name`, `email`, `password`, optional `phone`). Returns 201. A duplicate email gives 409, and a bad email or a password under 6 characters gives 400
 - `PUT /api/admin/users/{id}/password` — Set a new password on a `STAFF` or `STUDENT` account (`password`, at least 6 characters). Returns the account. An unknown id gives 404. An `ADMIN` target gives 403
 
+Any logged-in user can also change their own password:
+
+- `PUT /api/auth/password` — Give the current password and the new one (`currentPassword`, `password`). A wrong current password gives 401, a missing one or a short new one gives 400. This session stays open; every other open session of the same account stops
+
 Rules:
 
 - The first admin comes from the bootstrap settings above. After that an admin makes the staff accounts. The API cannot make another admin
 - A student creates an own account on the login page. Staff and admin accounts do not come from that page
-- A password change does not end a session that the account already has open. That session stays valid until it logs out or the 30-minute idle timeout ends it
+- A password change raises `password_version` on the account. Every open session with the old version stops at once with 401. A user who changes their own password stays logged in on that one session
 - The login attempt limit still applies. Five wrong passwords lock the address for 15 minutes
 
 ## Admin Report API
@@ -227,6 +231,8 @@ STUDENT only:
 - `GET /api/orders/{id}` — Own order details. STAFF and ADMIN may read any order
 - `PUT /api/orders/{id}/cancel` — Cancel an own `ACCEPTED` order
 
+`GET /api/orders/{id}` and the cancel call answer 404 for an order of another student, so a stranger cannot tell that the order id exists. Staff and admin still read any order
+
 Checkout body:
 
 ```json
@@ -258,6 +264,7 @@ Rules, all checked on the server:
 - `idempotencyKey` is optional and up to 64 characters. Make one value per checkout attempt and send the same value on a retry. The server stores one order per key and per student, so a double submit cannot place two orders. The unique index `uq_order_user_idem` enforces this, and a replay answers 200 with the first order
 - Cancelling is allowed only while the order is `ACCEPTED`. It releases the slot place once and returns `CANCELLED`
 - Cancelling an order whose payment is `PAID` marks that payment `REFUNDED` in the same transaction, and sets `refundedAt`. A `PENDING` counter payment stays `PENDING`, because no money was taken
+- A student cannot cancel inside 30 minutes before pickup. The try gives 409. Staff can still act after that time
 
 Order view (abbreviated):
 
@@ -292,6 +299,7 @@ Rules:
 - `COLLECTED` gives 409 while the payment is not `PAID`, so no food leaves the counter unpaid. The check runs under the same order row lock, so a payment change cannot slip in between. Take the payment first, then collect
 - Only `PENDING → PAID` is allowed for a payment. A paid or refunded payment gives 409, and a cancelled order gives 409. Only `PAID` is accepted in the body; any other value gives 400
 - A counter payment records `paidBy` (the staff user id) and `paymentDate`. An online payment has a null `paidBy`. Only a refund sets `refundedAt`, so a wrong cash entry can be traced to a person and a time
+- Every payment change writes one row to `payment_history` and never changes an old row: the first row at placement, then `PENDING → PAID` at the counter and `PAID → REFUNDED` on a paid cancel. The order reply carries `paymentHistory`. The `payments` row still holds the current value
 - A queue row holds the order, the student name, the slot date and times, the payment method and status, and the food lines. One query builds the whole queue, so staff need no second call per order
 
 Queue row:

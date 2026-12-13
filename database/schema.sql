@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255) NOT NULL,
     role          ENUM('STUDENT', 'STAFF', 'ADMIN') NOT NULL DEFAULT 'STUDENT',
     phone         VARCHAR(20) NULL,
+    password_version INT NOT NULL DEFAULT 0,
     created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -127,6 +128,9 @@ CREATE TABLE IF NOT EXISTS payments (
 -- ALTER TABLE payments MODIFY payment_status
 --   ENUM('PENDING', 'PAID', 'REFUNDED', 'FAILED') NOT NULL;
 
+-- Existing database without the password version: run once
+-- ALTER TABLE users ADD COLUMN password_version INT NOT NULL DEFAULT 0;
+
 -- Existing database without the cash trail: run once
 -- paid_by is the staff user who took the counter payment. refunded_at is when
 -- a paid payment went back.
@@ -135,6 +139,24 @@ CREATE TABLE IF NOT EXISTS payments (
 --   ADD COLUMN refunded_at TIMESTAMP NULL,
 --   ADD CONSTRAINT fk_payment_taken_by FOREIGN KEY (paid_by) REFERENCES users(user_id)
 --     ON UPDATE CASCADE ON DELETE SET NULL;
+
+-- 7b. Payment History (one row per payment change, never updated)
+CREATE TABLE IF NOT EXISTS payment_history (
+    history_id  INT AUTO_INCREMENT PRIMARY KEY,
+    order_id    INT NOT NULL,
+    old_status  VARCHAR(30) NULL,
+    new_status  VARCHAR(30) NOT NULL,
+    changed_by  INT NULL,
+    changed_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_payhist_order
+        FOREIGN KEY (order_id) REFERENCES orders(order_id)
+        ON UPDATE CASCADE
+        ON DELETE CASCADE,
+    CONSTRAINT fk_payhist_user
+        FOREIGN KEY (changed_by) REFERENCES users(user_id)
+        ON UPDATE CASCADE
+        ON DELETE SET NULL
+) ENGINE=InnoDB;
 
 -- 8. Order Status History
 CREATE TABLE IF NOT EXISTS order_status_history (

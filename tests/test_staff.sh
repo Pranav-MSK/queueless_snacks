@@ -243,6 +243,8 @@ assert payment["paymentStatus"] == "PAID", payment
 assert payment["paymentDate"], payment
 assert payment["transactionRef"] is None, payment
 assert payment["paidBy"] == int(sys.argv[2]), payment
+pay_hist = [(h["oldStatus"], h["newStatus"], h["changedBy"]) for h in data["paymentHistory"]]
+assert pay_hist == [(None, "PENDING", pay_hist[0][2] if pay_hist else None), ("PENDING", "PAID", int(sys.argv[2]))], pay_hist
 assert payment["refundedAt"] is None, payment
 PY
 call PUT "/staff/orders/${ORDER_ID}/payment" 409 '{"paymentStatus":"PAID"}'

@@ -25,6 +25,9 @@ PAST_DATE=$(date -d "-2 days" +%F)
 SOON_DATE=$(date -d "+7 minutes" +%F)
 SOON_TIME=$(date -d "+7 minutes" +%H:%M:00)
 SOON_END=$(date -d "+22 minutes" +%H:%M:00)
+CUTOFF_DATE=$(date -d "+10 minutes" +%F)
+CUTOFF_TIME=$(date -d "+10 minutes" +%H:%M:42)
+CUTOFF_END=$(date -d "+25 minutes" +%H:%M:57)
 EMAIL_A="order_test_a_${RUN_ID}@canteen.local"
 EMAIL_B="order_test_b_${RUN_ID}@canteen.local"
 EMAIL_C="order_test_c_${RUN_ID}@canteen.local"
@@ -66,7 +69,8 @@ DELETE FROM pickup_slots
    AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
 DELETE FROM pickup_slots
  WHERE ((slot_date = '${PAST_DATE}' AND start_time = '08:00:00')
-     OR (slot_date = '${SOON_DATE}' AND start_time = '${SOON_TIME}'))
+     OR (slot_date = '${SOON_DATE}' AND start_time = '${SOON_TIME}')
+     OR (slot_date = '${CUTOFF_DATE}' AND start_time = '${CUTOFF_TIME}'))
    AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
 DELETE FROM users WHERE email LIKE 'order\\_test\\_%@canteen.local';
 SQL
@@ -284,6 +288,8 @@ assert len(data["items"]) == 2, data["items"]
 assert abs(sum(float(i["subtotal"]) for i in data["items"]) - float(data["order"]["totalAmount"])) < 0.001, data
 assert data["statusHistory"][0]["newStatus"] == "ACCEPTED", data["statusHistory"]
 assert data["statusHistory"][0]["oldStatus"] is None, data["statusHistory"]
+pay_hist = [(h["oldStatus"], h["newStatus"]) for h in data["paymentHistory"]]
+assert pay_hist == [(None, "PENDING")], pay_hist
 PY
 refresh_slots
 test "$(booked_count "$FIRST_SLOT_ID")" = "$((BOOKED_BEFORE + 1))"
@@ -312,9 +318,9 @@ order = next(o for o in data if o["order"]["orderId"] == int(sys.argv[2]))
 assert order["order"]["orderId"] == int(sys.argv[2]), order
 PY
 
-echo "[Orders] 15. Another student cannot read or cancel it -> 403"
-call GET "/orders/${COUNTER_ORDER_ID}" 403 "" "$COOKIE_B"
-call PUT "/orders/${COUNTER_ORDER_ID}/cancel" 403 "" "$COOKIE_B"
+echo "[Orders] 15. Another student gets 404 for read and cancel, as if the order did not exist"
+call GET "/orders/${COUNTER_ORDER_ID}" 404 "" "$COOKIE_B"
+call PUT "/orders/${COUNTER_ORDER_ID}/cancel" 404 "" "$COOKIE_B"
 
 echo "[Orders] 16. Failed online payment -> 402 and no order or capacity used"
 FAILED_ONLINE_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"ONLINE\",\"simulatePaymentSuccess\":false,\"items\":${ITEMS_JSON}}"
@@ -494,6 +500,21 @@ import json, sys
 data = json.load(open(sys.argv[1]))
 assert data["status"] == 400 and "30 minutes" in data["message"], data
 PY
+
+    echo "[Orders] 27b. Cancel within 30 minutes of pickup -> 409"
+    db "DELETE FROM pickup_slots WHERE slot_date = '${CUTOFF_DATE}' AND start_time = '${CUTOFF_TIME}' AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);"
+    CUTOFF_SLOT_ID=$(db "INSERT INTO pickup_slots (slot_date, start_time, end_time, max_capacity, booked_count) VALUES ('${CUTOFF_DATE}', '${CUTOFF_TIME}', '${CUTOFF_END}', 20, 0); SELECT LAST_INSERT_ID();")
+    CUTOFF_ORDER_ID=$(db "SELECT o.order_id FROM orders o JOIN pickup_slots sl ON sl.slot_id = o.slot_id WHERE sl.slot_date = '${CUTOFF_DATE}' AND sl.start_time = '${CUTOFF_TIME}' AND o.order_status = 'ACCEPTED' LIMIT 1;")
+    if [ -z "$CUTOFF_ORDER_ID" ]; then
+        call POST /orders 201 "{\"orderType\":\"INSTANT\",\"slotId\":${CUTOFF_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}" "$COOKIE_B"
+        CUTOFF_ORDER_ID=$(json_value order.orderId)
+    fi
+    call PUT "/orders/${CUTOFF_ORDER_ID}/cancel" 409 "" "$COOKIE_B"
+    python3 - "$RESP_FILE" <<'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 409 and "within 30 minutes of pickup" in data["message"], data
+PYEOF
 else
     echo "[Orders] Skipped past and too-soon slot rules: mariadb client not found"
 fi
@@ -507,6 +528,8 @@ assert data["order"]["orderStatus"] == "CANCELLED", data["order"]
 assert data["payment"]["paymentStatus"] == "REFUNDED", data["payment"]
 assert data["payment"]["refundedAt"], data["payment"]
 assert data["payment"]["paidBy"] is None, data["payment"]
+pay_hist = [(h["oldStatus"], h["newStatus"]) for h in data["paymentHistory"]]
+assert pay_hist == [(None, "PAID"), ("PAID", "REFUNDED")], pay_hist
 PY
 call PUT "/orders/${ONLINE_ORDER_ID}/cancel" 409 "" "$COOKIE_B"
 call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_B"
@@ -584,7 +607,7 @@ else
 fi
 
 echo "[Orders] 34. Order history pages with page and size"
-call GET "/orders/my?page=1&size=1" 200 "" "$COOKIE_A"
+call GET "/orders/my?page=1&size=1" 200 "" "$COOKIE_B"
 PAGE_ONE_ID=$(python3 - "$RESP_FILE" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
@@ -592,7 +615,7 @@ assert len(data) == 1, data
 print(data[0]["order"]["orderId"])
 PY
 )
-call GET "/orders/my?page=2&size=1" 200 "" "$COOKIE_A"
+call GET "/orders/my?page=2&size=1" 200 "" "$COOKIE_B"
 python3 - "$RESP_FILE" "$PAGE_ONE_ID" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))

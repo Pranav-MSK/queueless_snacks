@@ -4,6 +4,7 @@ import com.canteen.dao.OrderDao;
 import com.canteen.dao.OrderItemDao;
 import com.canteen.dao.OrderStatusHistoryDao;
 import com.canteen.dao.PaymentDao;
+import com.canteen.dao.PaymentHistoryDao;
 import com.canteen.dao.PickupSlotDao;
 import com.canteen.dto.CheckoutRequest;
 import com.canteen.dto.OrderDetailResponse;
@@ -16,6 +17,7 @@ import com.canteen.model.OrderStatus;
 import com.canteen.model.OrderStatusHistory;
 import com.canteen.model.OrderType;
 import com.canteen.model.Payment;
+import com.canteen.model.PaymentHistory;
 import com.canteen.model.PaymentMethod;
 import com.canteen.model.PaymentStatus;
 import com.canteen.model.PickupSlot;
@@ -62,6 +64,9 @@ public class OrderService {
     private static final int MAX_LIVE_PER_DAY = 2;
     /** Largest cart, in food lines. */
     private static final int MAX_CART_LINES = 20;
+    /** A student cannot cancel after this time before pickup. */
+    private static final Duration CANCEL_CUTOFF = Duration.ofMinutes(30);
+
     /** How long staff keep to close a missed pickup by hand. */
     private static final Duration NO_SHOW_GRACE = Duration.ofMinutes(2);
     private static final int NO_SHOW_BATCH = 500;
@@ -80,6 +85,7 @@ public class OrderService {
     private final OrderDao orderDao;
     private final OrderItemDao orderItemDao;
     private final PaymentDao paymentDao;
+    private final PaymentHistoryDao paymentHistoryDao;
     private final OrderStatusHistoryDao orderStatusHistoryDao;
     private final PickupSlotDao pickupSlotDao;
     private final MenuService menuService;
@@ -89,6 +95,7 @@ public class OrderService {
     public OrderService(OrderDao orderDao,
                         OrderItemDao orderItemDao,
                         PaymentDao paymentDao,
+                        PaymentHistoryDao paymentHistoryDao,
                         OrderStatusHistoryDao orderStatusHistoryDao,
                         PickupSlotDao pickupSlotDao,
                         MenuService menuService,
@@ -97,6 +104,7 @@ public class OrderService {
         this.orderDao = orderDao;
         this.orderItemDao = orderItemDao;
         this.paymentDao = paymentDao;
+        this.paymentHistoryDao = paymentHistoryDao;
         this.orderStatusHistoryDao = orderStatusHistoryDao;
         this.pickupSlotDao = pickupSlotDao;
         this.menuService = menuService;
@@ -159,7 +167,10 @@ public class OrderService {
                     item.setOrderId(order.getOrderId());
                 }
                 orderItemDao.createBatch(conn, items);
-                paymentDao.create(conn, buildPayment(order, paymentMethod));
+                Payment payment = buildPayment(order, paymentMethod);
+                paymentDao.create(conn, payment);
+                paymentHistoryDao.create(conn, buildPaymentHistory(order.getOrderId(), null,
+                        payment.getPaymentStatus(), userId));
                 orderStatusHistoryDao.create(conn, buildHistory(order.getOrderId(), null, OrderStatus.ACCEPTED, userId));
                 // Build the reply before the commit, on this connection. A failed
                 // read then rolls the order back too, so the student never sees
@@ -226,7 +237,7 @@ public class OrderService {
         Order order = orderDao.findById(orderId)
                 .orElseThrow(() -> ApiException.notFound("Order not found"));
         if (order.getUserId() != requesterId && requesterRole != Role.STAFF && requesterRole != Role.ADMIN) {
-            throw ApiException.forbidden("You can only view your own orders");
+            throw ApiException.notFound("Order not found");
         }
         return assemble(order);
     }
@@ -242,14 +253,24 @@ public class OrderService {
                 Order order = orderDao.findByIdForUpdate(conn, orderId)
                         .orElseThrow(() -> ApiException.notFound("Order not found"));
                 if (order.getUserId() != userId) {
-                    throw ApiException.forbidden("You can only cancel your own orders");
+                    throw ApiException.notFound("Order not found");
                 }
                 if (order.getOrderStatus() != OrderStatus.ACCEPTED) {
                     throw ApiException.conflict("Only accepted orders can be cancelled");
                 }
+                PickupSlot slot = pickupSlotDao.findById(conn, order.getSlotId()).orElse(null);
+                if (slot != null) {
+                    LocalDateTime pickup = LocalDateTime.of(slot.getSlotDate(), slot.getStartTime());
+                    if (!LocalDateTime.now(clock).plus(CANCEL_CUTOFF).isBefore(pickup)) {
+                        throw ApiException.conflict("Orders cannot be cancelled within 30 minutes of pickup");
+                    }
+                }
                 orderDao.updateStatus(conn, orderId, OrderStatus.CANCELLED);
                 order.setOrderStatus(OrderStatus.CANCELLED);
-                paymentDao.markRefunded(conn, orderId, Instant.now(clock));
+                if (paymentDao.markRefunded(conn, orderId, Instant.now(clock))) {
+                    paymentHistoryDao.create(conn, buildPaymentHistory(orderId,
+                            PaymentStatus.PAID, PaymentStatus.REFUNDED, userId));
+                }
                 pickupSlotDao.decrementBookedCount(conn, order.getSlotId());
                 orderStatusHistoryDao.create(conn,
                         buildHistory(orderId, OrderStatus.ACCEPTED, OrderStatus.CANCELLED, userId));
@@ -373,6 +394,8 @@ public class OrderService {
                 if (!paymentDao.markPaid(conn, orderId, null, Instant.now(clock), staffUserId)) {
                     throw ApiException.conflict("Only a PENDING counter payment can be marked PAID");
                 }
+                paymentHistoryDao.create(conn, buildPaymentHistory(orderId,
+                        PaymentStatus.PENDING, PaymentStatus.PAID, staffUserId));
                 OrderDetailResponse detail = assemble(conn, order);
                 conn.commit();
                 return detail;
@@ -483,6 +506,7 @@ public class OrderService {
         response.setItems(orderItemDao.findByOrderId(conn, order.getOrderId()));
         response.setPayment(paymentDao.findByOrderId(conn, order.getOrderId()).orElse(null));
         response.setStatusHistory(orderStatusHistoryDao.findByOrderId(conn, order.getOrderId()));
+        response.setPaymentHistory(paymentHistoryDao.findByOrderId(conn, order.getOrderId()));
         return response;
     }
 
@@ -493,6 +517,7 @@ public class OrderService {
         response.setItems(orderItemDao.findByOrderId(order.getOrderId()));
         response.setPayment(paymentDao.findByOrderId(order.getOrderId()).orElse(null));
         response.setStatusHistory(orderStatusHistoryDao.findByOrderId(order.getOrderId()));
+        response.setPaymentHistory(paymentHistoryDao.findByOrderId(order.getOrderId()));
         return response;
     }
 
@@ -514,6 +539,16 @@ public class OrderService {
     private OrderStatusHistory buildHistory(int orderId, OrderStatus oldStatus, OrderStatus newStatus,
                                             Integer changedBy) {
         OrderStatusHistory history = new OrderStatusHistory();
+        history.setOrderId(orderId);
+        history.setOldStatus(oldStatus == null ? null : oldStatus.name());
+        history.setNewStatus(newStatus.name());
+        history.setChangedBy(changedBy);
+        return history;
+    }
+
+    private PaymentHistory buildPaymentHistory(int orderId, PaymentStatus oldStatus, PaymentStatus newStatus,
+                                               Integer changedBy) {
+        PaymentHistory history = new PaymentHistory();
         history.setOrderId(orderId);
         history.setOldStatus(oldStatus == null ? null : oldStatus.name());
         history.setNewStatus(newStatus.name());
