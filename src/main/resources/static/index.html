@@ -3,10 +3,115 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Smart Canteen Pre-Order System</title>
+    <title>Smart Canteen - Log in</title>
+    <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <h1>Smart Canteen Pre-Order System</h1>
-    <p>Backend service is running. Check API health at <a href="/api/health"><code>/api/health</code></a>.</p>
+<main class="narrow">
+    <div class="card">
+        <h1>Smart Canteen</h1>
+        <p class="muted">Pre-order your food and skip the pickup queue.</p>
+
+        <div class="tabs">
+            <button type="button" class="tab active" id="tab-login">Log in</button>
+            <button type="button" class="tab" id="tab-register">Register</button>
+        </div>
+
+        <form id="login-form">
+            <label for="login-email">Email</label>
+            <input id="login-email" type="email" autocomplete="username" required>
+            <label for="login-password">Password</label>
+            <input id="login-password" type="password" autocomplete="current-password" required>
+            <div class="actions">
+                <button type="submit">Log in</button>
+            </div>
+        </form>
+
+        <form id="register-form" class="hidden">
+            <label for="register-name">Name</label>
+            <input id="register-name" autocomplete="name" required>
+            <label for="register-email">Email</label>
+            <input id="register-email" type="email" autocomplete="username" required>
+            <label for="register-password">Password (at least 6 characters)</label>
+            <input id="register-password" type="password" autocomplete="new-password" minlength="6" required>
+            <label for="register-phone">Phone (optional)</label>
+            <input id="register-phone" autocomplete="tel">
+            <div class="actions">
+                <button type="submit">Create account</button>
+            </div>
+        </form>
+
+        <p class="message" id="message"></p>
+        <p class="muted">Demo logins: student@canteen.local / student123, staff@canteen.local / staff123, admin@canteen.local / admin123.</p>
+    </div>
+</main>
+
+<script src="app.js"></script>
+<script>
+    const { el, api, currentUser, message, HOME } = Canteen;
+
+    const PAGES = ['menu.html', 'orders.html', 'staff.html', 'admin.html'];
+
+    function goToHome(user) {
+        const wanted = new URLSearchParams(location.search).get('next');
+        location.href = wanted && PAGES.includes(wanted) ? wanted : HOME[user.role];
+    }
+
+    el('tab-login').addEventListener('click', () => showTab('login'));
+    el('tab-register').addEventListener('click', () => showTab('register'));
+
+    function showTab(kind) {
+        el('login-form').classList.toggle('hidden', kind !== 'login');
+        el('register-form').classList.toggle('hidden', kind !== 'register');
+        el('tab-login').classList.toggle('active', kind === 'login');
+        el('tab-register').classList.toggle('active', kind === 'register');
+        message('');
+    }
+
+    el('login-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        message('');
+        try {
+            const user = await api('/auth/login', {
+                method: 'POST',
+                body: {
+                    email: el('login-email').value.trim(),
+                    password: el('login-password').value
+                }
+            });
+            goToHome(user);
+        } catch (error) {
+            message(error.message);
+        }
+    });
+
+    el('register-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        message('');
+        const email = el('register-email').value.trim();
+        const password = el('register-password').value;
+        try {
+            await api('/auth/register', {
+                method: 'POST',
+                body: {
+                    name: el('register-name').value.trim(),
+                    email: email,
+                    password: password,
+                    phone: el('register-phone').value.trim() || null
+                }
+            });
+            const user = await api('/auth/login', { method: 'POST', body: { email: email, password: password } });
+            goToHome(user);
+        } catch (error) {
+            message(error.message);
+        }
+    });
+
+    currentUser().then((user) => {
+        if (user) {
+            location.href = HOME[user.role];
+        }
+    }).catch(() => message('Cannot reach the server. Is it running?'));
+</script>
 </body>
 </html>

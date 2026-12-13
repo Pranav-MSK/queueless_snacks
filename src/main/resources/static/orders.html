@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Canteen - My orders</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="nav" id="nav"></header>
+<main class="narrow">
+    <h1>My orders</h1>
+    <p class="message" id="message"></p>
+    <div id="orders"></div>
+    <div class="pager">
+        <button type="button" class="secondary" id="prev">Previous</button>
+        <span class="muted" id="page-label">Page 1</span>
+        <button type="button" class="secondary" id="next">Next</button>
+    </div>
+</main>
+
+<script src="app.js"></script>
+<script>
+    const { el, esc, money, dateTime, time, api, guard, message } = Canteen;
+
+    const SIZE = 20;
+    let page = 1;
+
+    function statusBadge(status) {
+        const kind = status === 'CANCELLED' || status === 'NO_SHOW' ? 'bad'
+            : status === 'COLLECTED' ? 'ok' : 'warn';
+        return '<span class="badge ' + kind + '">' + esc(status) + '</span>';
+    }
+
+    function paymentText(order) {
+        const payment = order.payment;
+        if (!payment) {
+            return 'No payment';
+        }
+        return esc(payment.paymentMethod) + ' · ' + esc(payment.paymentStatus) + ' · ' + money(payment.amount);
+    }
+
+    function items(order) {
+        return (order.items || []).map((item) =>
+            '<div class="line"><span>' + esc(item.foodNameSnapshot) + ' × ' + item.quantity + '</span>'
+            + '<span>' + money(item.subtotal) + '</span></div>').join('');
+    }
+
+    function history(order) {
+        return (order.statusHistory || []).map((row) =>
+            '<div class="line"><span>' + esc(row.oldStatus || 'new') + ' → ' + esc(row.newStatus)
+            + '</span><span class="muted">' + dateTime(row.changedAt) + '</span></div>').join('');
+    }
+
+    function render(orders) {
+        if (orders.length === 0) {
+            el('orders').innerHTML = '<div class="card"><p class="muted">You have no orders on this page.</p></div>';
+            return;
+        }
+        el('orders').innerHTML = orders.map((order) => {
+            const o = order.order;
+            const slot = order.slot || {};
+            return '<article class="card">'
+                + '<div class="queue-head"><strong>Order #' + o.orderId + '</strong>'
+                + statusBadge(o.orderStatus) + '<span class="muted">' + esc(o.orderType) + '</span></div>'
+                + '<p class="muted">Pickup ' + esc(slot.slotDate || '') + ' ' + esc(time(slot.startTime))
+                + ' - ' + esc(time(slot.endTime)) + ' · placed ' + dateTime(o.orderDate) + '</p>'
+                + items(order)
+                + '<div class="total"><span>Total</span><span>' + money(o.totalAmount) + '</span></div>'
+                + '<p class="muted">Payment: ' + paymentText(order) + '</p>'
+                + '<details><summary class="muted">Status history</summary>' + history(order) + '</details>'
+                + (o.orderStatus === 'ACCEPTED'
+                    ? '<div class="actions"><button type="button" class="danger" data-cancel="' + o.orderId + '">Cancel order</button></div>'
+                    : '')
+                + '</article>';
+        }).join('');
+        el('orders').querySelectorAll('[data-cancel]').forEach((button) => {
+            button.addEventListener('click', () => cancel(Number(button.dataset.cancel)));
+        });
+    }
+
+    async function load() {
+        message('');
+        try {
+            const orders = await api('/orders/my?page=' + page + '&size=' + SIZE);
+            render(orders);
+            el('page-label').textContent = 'Page ' + page;
+            el('prev').disabled = page <= 1;
+            el('next').disabled = orders.length < SIZE;
+        } catch (error) {
+            message(error.message);
+        }
+    }
+
+    async function cancel(orderId) {
+        if (!confirm('Cancel order #' + orderId + '?')) {
+            return;
+        }
+        try {
+            await api('/orders/' + orderId + '/cancel', { method: 'PUT' });
+            message('Order #' + orderId + ' is cancelled.', 'ok');
+            await load();
+        } catch (error) {
+            message(error.message);
+        }
+    }
+
+    el('prev').addEventListener('click', () => { page = Math.max(1, page - 1); load(); });
+    el('next').addEventListener('click', () => { page += 1; load(); });
+
+    (async () => {
+        try {
+            await guard('STUDENT');
+            await load();
+        } catch (error) {
+            if (error.status !== 401) {
+                message(error.message);
+            }
+        }
+    })();
+</script>
+</body>
+</html>

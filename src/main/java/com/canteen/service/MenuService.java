@@ -31,6 +31,11 @@ public class MenuService {
         return categoryDao.findAll(false);
     }
 
+    /** Admin list: every category, the deactivated ones included. */
+    public List<Category> listAllCategories() throws SQLException {
+        return categoryDao.findAll(true);
+    }
+
     public boolean isCategoryActive(int categoryId) throws SQLException {
         return categoryDao.findById(categoryId).map(Category::isActive).orElse(false);
     }

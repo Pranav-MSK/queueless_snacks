@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Canteen - Menu admin</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="nav" id="nav"></header>
+<main>
+    <h1>Menu admin</h1>
+    <p class="message" id="message"></p>
+
+    <section class="card">
+        <h2 id="category-title">New category</h2>
+        <form id="category-form">
+            <label for="category-name">Name</label>
+            <input id="category-name" required>
+            <label for="category-description">Description</label>
+            <input id="category-description">
+            <div class="actions">
+                <button type="submit" id="category-save">Create category</button>
+                <button type="button" class="secondary hidden" id="category-cancel">Cancel edit</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card">
+        <h2>Categories</h2>
+        <table>
+            <thead><tr><th>Name</th><th>Description</th><th>State</th><th></th></tr></thead>
+            <tbody id="category-rows"></tbody>
+        </table>
+    </section>
+
+    <section class="card">
+        <h2 id="food-title">New food item</h2>
+        <form id="food-form">
+            <label for="food-category">Category</label>
+            <select id="food-category" required></select>
+            <label for="food-name">Name</label>
+            <input id="food-name" required>
+            <label for="food-description">Description</label>
+            <input id="food-description">
+            <label for="food-price">Price</label>
+            <input id="food-price" type="number" min="0.01" step="0.01" required>
+            <label for="food-image">Image path (optional)</label>
+            <input id="food-image">
+            <label><input id="food-available" type="checkbox" checked style="width: auto;"> Available now</label>
+            <div class="actions">
+                <button type="submit" id="food-save">Create food item</button>
+                <button type="button" class="secondary hidden" id="food-cancel">Cancel edit</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card">
+        <h2>Food items</h2>
+        <table>
+            <thead><tr><th>Name</th><th>Category</th><th>Price</th><th>State</th><th></th></tr></thead>
+            <tbody id="food-rows"></tbody>
+        </table>
+    </section>
+</main>
+
+<script src="app.js"></script>
+<script>
+    const { el, esc, money, api, guard, message } = Canteen;
+
+    let categories = [];
+    let foods = [];
+    let editingCategory = null;
+    let editingFood = null;
+
+    function stateBadge(active) {
+        return active ? '<span class="badge ok">Active</span>' : '<span class="badge bad">Inactive</span>';
+    }
+
+    function renderCategories() {
+        el('category-rows').innerHTML = categories.map((category) =>
+            '<tr><td>' + esc(category.categoryName) + '</td>'
+            + '<td class="muted">' + esc(category.description || '') + '</td>'
+            + '<td>' + stateBadge(category.active) + '</td>'
+            + '<td><div class="actions">'
+            + '<button type="button" class="secondary" data-edit-category="' + category.categoryId + '">Edit</button>'
+            + (category.active
+                ? '<button type="button" class="danger" data-deactivate-category="' + category.categoryId + '">Deactivate</button>'
+                : '<button type="button" class="secondary" data-activate-category="' + category.categoryId + '">Activate</button>')
+            + '</div></td></tr>').join('');
+
+        el('category-rows').querySelectorAll('[data-edit-category]').forEach((button) => {
+            button.addEventListener('click', () => startCategoryEdit(Number(button.dataset.editCategory)));
+        });
+        el('category-rows').querySelectorAll('[data-deactivate-category]').forEach((button) => {
+            button.addEventListener('click', () => deactivateCategory(Number(button.dataset.deactivateCategory)));
+        });
+        el('category-rows').querySelectorAll('[data-activate-category]').forEach((button) => {
+            button.addEventListener('click', () => activateCategory(Number(button.dataset.activateCategory)));
+        });
+    }
+
+    function renderFoods() {
+        el('food-rows').innerHTML = foods.map((food) =>
+            '<tr><td>' + esc(food.foodName) + '</td>'
+            + '<td class="muted">' + esc(food.categoryName || food.categoryId) + '</td>'
+            + '<td>' + money(food.price) + '</td>'
+            + '<td>' + stateBadge(food.active)
+            + ' <span class="badge ' + (food.availability ? 'ok' : 'warn') + '">'
+            + (food.availability ? 'Available' : 'Not available') + '</span></td>'
+            + '<td><div class="actions">'
+            + '<button type="button" class="secondary" data-edit-food="' + food.foodId + '">Edit</button>'
+            + (food.active
+                ? '<button type="button" class="secondary" data-toggle-food="' + food.foodId + '" data-available="'
+                    + (!food.availability) + '">Mark ' + (food.availability ? 'not available' : 'available') + '</button>'
+                : '')
+            + '</div></td></tr>').join('');
+
+        el('food-rows').querySelectorAll('[data-edit-food]').forEach((button) => {
+            button.addEventListener('click', () => startFoodEdit(Number(button.dataset.editFood)));
+        });
+        el('food-rows').querySelectorAll('[data-toggle-food]').forEach((button) => {
+            button.addEventListener('click', () => toggleFood(Number(button.dataset.toggleFood),
+                button.dataset.available === 'true'));
+        });
+    }
+
+    function fillCategorySelect(selectedId) {
+        el('food-category').innerHTML = categories.map((category) =>
+            '<option value="' + category.categoryId + '"' + (category.categoryId === selectedId ? ' selected' : '') + '>'
+            + esc(category.categoryName) + (category.active ? '' : ' (inactive)') + '</option>').join('');
+    }
+
+    function startCategoryEdit(categoryId) {
+        const category = categories.find((item) => item.categoryId === categoryId);
+        if (!category) {
+            return;
+        }
+        editingCategory = categoryId;
+        el('category-title').textContent = 'Edit category #' + categoryId;
+        el('category-name').value = category.categoryName;
+        el('category-description').value = category.description || '';
+        el('category-save').textContent = 'Save changes';
+        el('category-cancel').classList.remove('hidden');
+        message('');
+    }
+
+    function stopCategoryEdit() {
+        editingCategory = null;
+        el('category-title').textContent = 'New category';
+        el('category-form').reset();
+        el('category-save').textContent = 'Create category';
+        el('category-cancel').classList.add('hidden');
+    }
+
+    function startFoodEdit(foodId) {
+        const food = foods.find((item) => item.foodId === foodId);
+        if (!food) {
+            return;
+        }
+        editingFood = foodId;
+        el('food-title').textContent = 'Edit food item #' + foodId;
+        fillCategorySelect(food.categoryId);
+        el('food-name').value = food.foodName;
+        el('food-description').value = food.description || '';
+        el('food-price').value = Number(food.price).toFixed(2);
+        el('food-image').value = food.imagePath || '';
+        el('food-available').checked = food.availability;
+        el('food-save').textContent = 'Save changes';
+        el('food-cancel').classList.remove('hidden');
+        message('');
+    }
+
+    function stopFoodEdit() {
+        editingFood = null;
+        el('food-title').textContent = 'New food item';
+        el('food-form').reset();
+        fillCategorySelect(null);
+        el('food-available').checked = true;
+        el('food-save').textContent = 'Create food item';
+        el('food-cancel').classList.add('hidden');
+    }
+
+    async function load() {
+        const chosen = el('food-category').value;
+        categories = await api('/admin/categories');
+        foods = await api('/admin/foods');
+        renderCategories();
+        renderFoods();
+        fillCategorySelect(chosen ? Number(chosen) : null);
+    }
+
+    async function deactivateCategory(categoryId) {
+        try {
+            await api('/admin/categories/' + categoryId, { method: 'DELETE' });
+            message('Category #' + categoryId + ' is deactivated. Its items are hidden from students.', 'ok');
+            await load();
+        } catch (error) {
+            message(error.message);
+        }
+    }
+
+    async function activateCategory(categoryId) {
+        try {
+            await api('/admin/categories/' + categoryId + '/activate', { method: 'PATCH' });
+            message('Category #' + categoryId + ' is active again.', 'ok');
+            await load();
+        } catch (error) {
+            message(error.message);
+        }
+    }
+
+    async function toggleFood(foodId, available) {
+        try {
+            await api('/admin/foods/' + foodId + '/availability?available=' + available, { method: 'PATCH' });
+            await load();
+        } catch (error) {
+            message(error.message);
+        }
+    }
+
+    el('category-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const body = {
+            categoryName: el('category-name').value.trim(),
+            description: el('category-description').value.trim()
+        };
+        try {
+            if (editingCategory) {
+                await api('/admin/categories/' + editingCategory, { method: 'PUT', body: body });
+                message('Category saved.', 'ok');
+            } else {
+                await api('/admin/categories', { method: 'POST', body: body });
+                message('Category created.', 'ok');
+            }
+            stopCategoryEdit();
+            await load();
+        } catch (error) {
+            message(error.message);
+        }
+    });
+
+    el('food-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const body = {
+            categoryId: Number(el('food-category').value),
+            foodName: el('food-name').value.trim(),
+            description: el('food-description').value.trim(),
+            price: Number(el('food-price').value),
+            availability: el('food-available').checked,
+            imagePath: el('food-image').value.trim()
+        };
+        if (!body.categoryId) {
+            message('Create a category first.');
+            return;
+        }
+        try {
+            if (editingFood) {
+                await api('/admin/foods/' + editingFood, { method: 'PUT', body: body });
+                message('Food item saved.', 'ok');
+            } else {
+                await api('/admin/foods', { method: 'POST', body: body });
+                message('Food item created.', 'ok');
+            }
+            stopFoodEdit();
+            await load();
+        } catch (error) {
+            message(error.message);
+        }
+    });
+
+    el('category-cancel').addEventListener('click', stopCategoryEdit);
+    el('food-cancel').addEventListener('click', stopFoodEdit);
+
+    (async () => {
+        try {
+            await guard('ADMIN');
+            await load();
+            stopCategoryEdit();
+            stopFoodEdit();
+        } catch (error) {
+            if (error.status !== 401) {
+                message(error.message);
+            }
+        }
+    })();
+</script>
+</body>
+</html>

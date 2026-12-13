@@ -56,6 +56,25 @@ mvn spring-boot:run
   }
   ```
 
+## Web UI
+
+The app serves plain HTML, CSS and JavaScript from `src/main/resources/static/`. Start the app and open `http://localhost:8080/`.
+
+| Page | Who | What it does |
+| --- | --- | --- |
+| `index.html` | everyone | Log in or register a student account. A good login opens the page for the role |
+| `menu.html` | STUDENT | Menu by category, cart, pickup date and slot, counter or online payment, place order |
+| `orders.html` | STUDENT | Own orders, paging by 20, items, payment, status history, cancel |
+| `staff.html` | STAFF, ADMIN | Queue for a date, the status steps, `NO_SHOW`, counter payment |
+| `admin.html` | ADMIN | Create and edit categories and food items, availability toggle, category deactivate and activate |
+
+- `app.js` holds the shared helpers: `api` (one fetch wrapper that shows the server message), the role guard, the nav bar and the money and time format.
+- `styles.css` is the one stylesheet. No framework, no build step, no new dependency.
+- Every page shows the server error text from the `{status, error, message}` body. A 401 sends the visitor to the login page and returns them to the page they asked for.
+- The checkout screen sends one `idempotencyKey` per attempt and keeps it after a failure, so a retry cannot place a second order.
+- `admin.html` reads the ADMIN lists `GET /api/admin/categories` and `GET /api/admin/foods`, because the public lists hide inactive rows and an admin must see them to activate them again.
+- Static files are sent with `Cache-Control: no-cache`, so a browser checks for a new copy on each load.
+
 ## Authentication & Demo Accounts
 
 Session-cookie authentication with BCrypt password hashing is enabled under `/api/auth`:
@@ -91,6 +110,8 @@ Public (no login):
 - `GET /api/foods/{id}` — Food details; returns 404 for a deactivated item or a deactivated category
 
 ADMIN only:
+- `GET /api/admin/categories` — Every category, with `active`, so a deactivated category can be activated again
+- `GET /api/admin/foods` — Every food item, the deactivated ones included
 - `POST /api/admin/categories` — Create a category
 - `PUT /api/admin/categories/{id}` — Edit a category
 - `DELETE /api/admin/categories/{id}` — Deactivate a category (200, idempotent). Its food items stay in the database but are hidden from public APIs
