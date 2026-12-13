@@ -24,7 +24,7 @@ Executable API feature tests using `curl` and `python3` assertions against a run
 
 ## Suites
 - `test_health.sh` — Application and MariaDB JDBC health endpoints (`/api/health`, `/api/health/db`)
-- `test_auth.sh` — Registration, validation, duplicate email, BCrypt login, session `/me`, logout, and seeded admin login
+- `test_auth.sh` — Registration, validation, duplicate email, BCrypt login, the session cookie flags, the login attempt limit and its reset, session `/me`, logout, and seeded admin login
 - `test_menu.sh` — Public menu read APIs, the `?categoryId=` filter, ADMIN-only category and food writes, role checks (401/403), category deactivate/reactivate, and inactive-item filtering
 - `test_slots.sh` — Slot list for one date (32 slots, 08:00–16:00), full slots shown with `full: true`, past/too-soon slots omitted, login required, 400 on a missing or bad date, and the shared error body
 - `test_orders.sh` — Checkout rules (401/403, bad type, empty cart, bad quantity, unknown, unavailable and deactivated food), server-side total, item snapshots, order history and details, failed and successful online payment, cancellation and capacity release, staff/admin read, the last-seat race, the idempotency key (repeat and same-key race), a duplicate food id, a quantity above 20, a past slot, the 30-minute notice, the refund on a cancelled PAID order, the 2-places-per-slot limit, order history paging, and a balance check that every slot's `booked_count` equals its live orders
