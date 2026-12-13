@@ -12,6 +12,14 @@
     <h1>Admin</h1>
     <p class="message" id="message"></p>
 
+    <nav class="tabs admin-tabs" aria-label="Admin sections">
+        <button type="button" class="tab active" data-tab="menu">Menu</button>
+        <button type="button" class="tab" data-tab="staff">Staff</button>
+        <button type="button" class="tab" data-tab="report">Report</button>
+        <button type="button" class="tab" data-tab="account">My account</button>
+    </nav>
+
+    <div data-panel="menu">
     <section class="card">
         <h2 id="category-title">New category</h2>
         <form id="category-form">
@@ -62,7 +70,9 @@
             <tbody id="food-rows"></tbody>
         </table>
     </section>
+    </div>
 
+    <div data-panel="account" class="hidden">
     <section class="card">
         <h2>Change my password</h2>
         <form id="own-password-form">
@@ -75,7 +85,9 @@
             </div>
         </form>
     </section>
+    </div>
 
+    <div data-panel="staff" class="hidden">
     <section class="card">
         <h2>Staff accounts</h2>
         <form id="staff-form">
@@ -101,7 +113,9 @@
             <tbody id="staff-rows"></tbody>
         </table>
     </section>
+    </div>
 
+    <div data-panel="report" class="hidden">
     <section class="card">
         <h2>Sales report</h2>
         <p class="muted">Orders count on their pickup day. Paid money is what stayed paid, pending money is a pending payment on an order that is not cancelled or a no-show, and refunded money went back.</p>
@@ -132,6 +146,7 @@
             <tbody id="report-slot-rows"></tbody>
         </table>
     </section>
+    </div>
 </main>
 
 <script src="app.js"></script>
@@ -143,6 +158,28 @@
     let staff = [];
     let editingCategory = null;
     let editingFood = null;
+
+    const TABS = ['menu', 'staff', 'report', 'account'];
+
+    function showTab(name) {
+        const tab = TABS.includes(name) ? name : 'menu';
+        document.querySelectorAll('[data-tab]').forEach((button) => {
+            const active = button.dataset.tab === tab;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-selected', String(active));
+        });
+        document.querySelectorAll('[data-panel]').forEach((panel) => {
+            panel.classList.toggle('hidden', panel.dataset.panel !== tab);
+        });
+    }
+
+    function goToForm(formId) {
+        showTab('menu');
+        const form = el(formId);
+        if (form) {
+            form.scrollIntoView({ block: 'start' });
+        }
+    }
 
     function stateBadge(active) {
         return active ? '<span class="badge ok">Active</span>' : '<span class="badge bad">Inactive</span>';
@@ -287,6 +324,7 @@
         el('category-save').textContent = 'Save changes';
         el('category-cancel').classList.remove('hidden');
         message('');
+        goToForm('category-form');
     }
 
     function stopCategoryEdit() {
@@ -313,6 +351,7 @@
         el('food-save').textContent = 'Save changes';
         el('food-cancel').classList.remove('hidden');
         message('');
+        goToForm('food-form');
     }
 
     function stopFoodEdit() {
@@ -463,6 +502,10 @@
 
     el('category-cancel').addEventListener('click', stopCategoryEdit);
     el('food-cancel').addEventListener('click', stopFoodEdit);
+
+    document.querySelectorAll('[data-tab]').forEach((button) => {
+        button.addEventListener('click', () => showTab(button.dataset.tab));
+    });
 
     (async () => {
         try {
