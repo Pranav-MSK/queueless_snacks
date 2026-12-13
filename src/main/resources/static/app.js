@@ -22,7 +22,7 @@ const Canteen = (() => {
     }
 
     /** The API sends slot times as HH:mm:ss. Show HH:mm. */
-    function time(value) {
+    function fmtTime(value) {
         return value ? String(value).slice(0, 5) : '';
     }
 
@@ -131,5 +131,5 @@ const Canteen = (() => {
         return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     }
 
-    return { el, esc, money, dateTime, time, api, currentUser, message, guard, newKey, today, HOME };
+    return { el, esc, money, dateTime, time: fmtTime, api, currentUser, message, guard, newKey, today, HOME };
 })();
