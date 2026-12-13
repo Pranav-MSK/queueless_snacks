@@ -34,7 +34,7 @@
 
 <script src="app.js"></script>
 <script>
-    const { el, esc, money, dateTime, time, api, guard, message } = Canteen;
+    const { el, esc, money, dateTime, fmtTime, api, guard, message } = Canteen;
 
     const SIZE = 20;
     let page = 1;
@@ -90,8 +90,8 @@
             return '<article class="card">'
                 + '<div class="queue-head"><strong>Order #' + o.orderId + '</strong>'
                 + statusBadge(o.orderStatus) + '<span class="muted">' + esc(o.orderType) + '</span></div>'
-                + '<p class="muted">Pickup ' + esc(slot.slotDate || '') + ' ' + esc(time(slot.startTime))
-                + ' - ' + esc(time(slot.endTime)) + ' · placed ' + dateTime(o.orderDate) + '</p>'
+                + '<p class="muted">Pickup ' + esc(slot.slotDate || '') + ' ' + esc(fmtTime(slot.startTime))
+                + ' - ' + esc(fmtTime(slot.endTime)) + ' · placed ' + dateTime(o.orderDate) + '</p>'
                 + items(order)
                 + '<div class="total"><span>Total</span><span>' + money(o.totalAmount) + '</span></div>'
                 + '<p class="muted">Payment: ' + paymentText(order) + '</p>'

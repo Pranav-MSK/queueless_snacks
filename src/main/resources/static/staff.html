@@ -44,7 +44,7 @@
 
 <script src="app.js"></script>
 <script>
-    const { el, esc, money, time, api, guard, message, today } = Canteen;
+    const { el, esc, money, fmtTime, api, guard, message, today } = Canteen;
 
     const SIZE = 50;
     const NEXT_STEP = { ACCEPTED: 'PREPARING', PREPARING: 'READY_FOR_PICKUP', READY_FOR_PICKUP: 'COLLECTED' };
@@ -85,7 +85,7 @@
             return '<article class="queue-row">'
                 + '<div class="queue-head"><strong>Order #' + row.orderId + '</strong>'
                 + statusBadge(row.orderStatus) + paymentBadge(row)
-                + '<span class="muted">' + esc(time(row.startTime)) + ' - ' + esc(time(row.endTime))
+                + '<span class="muted">' + esc(fmtTime(row.startTime)) + ' - ' + esc(fmtTime(row.endTime))
                 + ' · ' + esc(row.orderType) + '</span></div>'
                 + '<p class="muted">' + esc(row.studentName || 'Student') + ' (user ' + row.userId + ')</p>'
                 + items
