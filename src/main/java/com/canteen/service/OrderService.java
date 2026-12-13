@@ -46,7 +46,7 @@ import java.util.UUID;
 @Service
 public class OrderService {
 
-    public static final int MAX_QUANTITY = 20;
+    private static final int MAX_QUANTITY = 20;
 
     private final OrderDao orderDao;
     private final OrderItemDao orderItemDao;
@@ -203,8 +203,6 @@ public class OrderService {
             payment.setPaymentDate(Instant.now(clock));
         } else {
             payment.setPaymentStatus(PaymentStatus.PENDING);
-            payment.setTransactionRef(null);
-            payment.setPaymentDate(null);
         }
         return payment;
     }
