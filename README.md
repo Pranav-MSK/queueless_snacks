@@ -140,6 +140,7 @@ Rules, all checked on the server:
 - `ONLINE` without a successful simulation gives 402 and nothing is saved
 - `idempotencyKey` is optional and up to 64 characters. Make one value per checkout attempt and send the same value on a retry. The server stores one order per key and per student, so a double submit cannot place two orders. The unique index `uq_order_user_idem` enforces this, and a replay answers 200 with the first order
 - Cancelling is allowed only while the order is `ACCEPTED`. It releases the slot place once and returns `CANCELLED`
+- Cancelling an order whose payment is `PAID` marks that payment `REFUNDED` in the same transaction. A `PENDING` counter payment stays `PENDING`, because no money was taken
 
 Order view (abbreviated):
 

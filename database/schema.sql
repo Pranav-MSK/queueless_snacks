@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS payments (
     payment_id      INT AUTO_INCREMENT PRIMARY KEY,
     order_id        INT NOT NULL UNIQUE,
     payment_method  ENUM('ONLINE', 'COUNTER') NOT NULL,
-    payment_status  ENUM('PENDING', 'PAID', 'FAILED') NOT NULL,
+    payment_status  ENUM('PENDING', 'PAID', 'REFUNDED', 'FAILED') NOT NULL,
     amount          DECIMAL(10, 2) NOT NULL CHECK (amount >= 0),
     transaction_ref VARCHAR(100) NULL,
     payment_date    TIMESTAMP NULL,
@@ -116,6 +116,10 @@ CREATE TABLE IF NOT EXISTS payments (
         ON UPDATE CASCADE
         ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+-- Existing database without the refund state: run once
+-- ALTER TABLE payments MODIFY payment_status
+--   ENUM('PENDING', 'PAID', 'REFUNDED', 'FAILED') NOT NULL;
 
 -- 8. Order Status History
 CREATE TABLE IF NOT EXISTS order_status_history (
