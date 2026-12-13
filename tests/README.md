@@ -25,6 +25,6 @@ Executable API feature tests using `curl` and `python3` assertions against a run
 ## Suites
 - `test_health.sh` — Application and MariaDB JDBC health endpoints (`/api/health`, `/api/health/db`)
 - `test_auth.sh` — Registration, validation, duplicate email, BCrypt login, session `/me`, logout, and seeded admin login
-- `test_menu.sh` — Public menu read APIs, ADMIN-only category and food writes, role checks (401/403), and inactive-item filtering
+- `test_menu.sh` — Public menu read APIs, the `?categoryId=` filter, ADMIN-only category and food writes, role checks (401/403), category deactivate/reactivate, and inactive-item filtering
 
-`test_menu.sh` adds a test category and food item to the database on each run. It uses unique names, so repeated runs do not conflict.
+`test_menu.sh` adds a test category and food item to the database on each run. It uses unique names, so repeated runs do not conflict. It leaves one deactivated category behind on each run.
