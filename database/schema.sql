@@ -129,6 +129,13 @@ CREATE TABLE IF NOT EXISTS order_status_history (
         ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+-- Order indexes.
+-- The foreign keys already index orders.user_id, orders.slot_id and
+-- order_status_history.order_id, so those need no second index. The staff
+-- queue filters by order status, so that column gets its own index.
+-- IF NOT EXISTS keeps this file re-runnable.
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (order_status);
+
 -- Seed Data: Categories
 INSERT INTO categories (category_name, description) VALUES
     ('Snacks', 'Quick bites, sandwiches, and samosas'),
