@@ -271,6 +271,9 @@ public class OrderService {
                 if (NEXT_STATUS.get(current) != target) {
                     throw ApiException.conflict("Cannot move an order from " + current + " to " + target);
                 }
+                if (target == OrderStatus.COLLECTED) {
+                    requirePaidPayment(conn, orderId);
+                }
                 orderDao.updateStatus(conn, orderId, target);
                 orderStatusHistoryDao.create(conn, buildHistory(orderId, current, target, staffUserId));
                 conn.commit();
@@ -315,6 +318,18 @@ public class OrderService {
             }
         }
         return buildDetail(orderId);
+    }
+
+    /**
+     * Stops unpaid food from leaving the counter. The check runs under the
+     * order row lock, so a payment cannot slip in between.
+     */
+    private void requirePaidPayment(Connection conn, int orderId) throws SQLException {
+        PaymentStatus status = paymentDao.findStatusByOrderId(conn, orderId)
+                .orElseThrow(() -> ApiException.conflict("The order has no payment"));
+        if (status != PaymentStatus.PAID) {
+            throw ApiException.conflict("Collect the payment before the food (payment is " + status + ")");
+        }
     }
 
     private OrderStatus parseStaffStatus(String value) {

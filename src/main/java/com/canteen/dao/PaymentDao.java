@@ -64,6 +64,20 @@ public class PaymentDao {
         }
     }
 
+    /**
+     * Reads the payment status inside an open transaction, so the caller can
+     * check it under the order row lock.
+     */
+    public Optional<PaymentStatus> findStatusByOrderId(Connection conn, int orderId) throws SQLException {
+        String sql = "SELECT payment_status FROM payments WHERE order_id = ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(PaymentStatus.valueOf(rs.getString(1))) : Optional.empty();
+            }
+        }
+    }
+
     public boolean markPaid(Connection conn, int orderId, String transactionRef, Instant paidAt) throws SQLException {
         String sql = """
                 UPDATE payments
