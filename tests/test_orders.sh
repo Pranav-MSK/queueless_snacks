@@ -137,6 +137,19 @@ print(slot["bookedCount"])
 PY
 }
 
+# Fail if any slot's booked_count is not the number of its live orders.
+# This catches a place that was lost or released twice.
+check_slot_counts() {
+    local bad details
+    bad=$(db "SELECT COUNT(*) FROM pickup_slots s WHERE s.booked_count <> (SELECT COUNT(*) FROM orders o WHERE o.slot_id = s.slot_id AND o.order_status <> 'CANCELLED');")
+    if [ "$bad" != "0" ]; then
+        details=$(db "SELECT s.slot_id, s.booked_count, (SELECT COUNT(*) FROM orders o WHERE o.slot_id = s.slot_id AND o.order_status <> 'CANCELLED') FROM pickup_slots s WHERE s.booked_count <> (SELECT COUNT(*) FROM orders o WHERE o.slot_id = s.slot_id AND o.order_status <> 'CANCELLED') LIMIT 5;")
+        echo "FAILED: ${bad} slot(s) have booked_count different from their live orders (slot, booked, live):"
+        echo "$details"
+        exit 1
+    fi
+}
+
 my_order_count() {
     python3 - "$RESP_FILE" <<'PY'
 import json, sys
@@ -348,6 +361,9 @@ if have_db; then
     test "$(db "SELECT max_capacity FROM pickup_slots WHERE slot_id = ${LAST_SLOT_ID};")" = "20"
     test "$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${LAST_SLOT_ID};")" = "1"
     test "$(db "SELECT COUNT(*) FROM pickup_slots WHERE booked_count > max_capacity;")" = "0"
+    # The race needs an almost-full slot, so put the counter back in line with
+    # the live orders. Step 29 checks this balance on every slot.
+    db "UPDATE pickup_slots SET booked_count = (SELECT COUNT(*) FROM orders o WHERE o.slot_id = ${LAST_SLOT_ID} AND o.order_status <> 'CANCELLED') WHERE slot_id = ${LAST_SLOT_ID};"
 else
     echo "[Orders] Skipped last-seat race: mariadb client not found"
 fi
@@ -476,5 +492,13 @@ import json, sys
 data = json.load(open(sys.argv[1]))
 assert data["payment"]["paymentStatus"] == "REFUNDED", data["payment"]
 PY
+
+echo "[Orders] 29. Every slot keeps booked_count equal to its live orders"
+if have_db; then
+    check_slot_counts
+    echo "[Orders] all slot counts match their live orders"
+else
+    echo "[Orders] Skipped slot count check: mariadb client not found"
+fi
 
 echo "[Orders] PASS"
