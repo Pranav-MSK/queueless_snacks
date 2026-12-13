@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE_URL="${BASE_URL:-http://localhost:8080}"
+API="${BASE_URL}/api"
+COOKIE_JAR=$(mktemp)
+RESP_FILE=$(mktemp)
+RUN_ID="$(date +%s)_$$"
+CATEGORY_NAME="Test Category ${RUN_ID}"
+EMPTY_CATEGORY_NAME="Empty Category ${RUN_ID}"
+
+cleanup() {
+    rm -f "$COOKIE_JAR" "$RESP_FILE"
+}
+trap cleanup EXIT
+
+# call METHOD PATH EXPECTED_STATUS [JSON_BODY]
+call() {
+    local method="$1" path="$2" expected="$3" body="${4:-}"
+    local args=(-s -o "$RESP_FILE" -w "%{http_code}" -X "$method" -b "$COOKIE_JAR" -c "$COOKIE_JAR")
+    if [ -n "$body" ]; then
+        args+=(-H "Content-Type: application/json" -d "$body")
+    fi
+    local code
+    code=$(curl "${args[@]}" "${API}${path}")
+    if [ "$code" != "$expected" ]; then
+        echo "FAILED: ${method} ${path} -> expected ${expected}, got ${code}"
+        cat "$RESP_FILE"; echo ""
+        exit 1
+    fi
+}
+
+json_value() {
+    python3 - "$RESP_FILE" "$1" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+for key in sys.argv[2].split("."):
+    data = data[key]
+print(data)
+PY
+}
+
+echo "[Menu] 1. Public category listing -> 200"
+call GET /categories 200
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert any(c["categoryName"] == "Snacks" for c in data), data
+PY
+
+echo "[Menu] 2. Public food listing contains only active items -> 200"
+call GET /foods 200
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data, "expected seeded food items"
+assert all(f["active"] for f in data), data
+PY
+
+echo "[Menu] 3. Anonymous admin call -> 401"
+call POST /admin/categories 401 "{\"categoryName\":\"Blocked ${RUN_ID}\"}"
+
+echo "[Menu] 4. Student admin call -> 403"
+call POST /auth/login 200 '{"email":"student@canteen.local","password":"student123"}'
+call POST /admin/categories 403 "{\"categoryName\":\"Blocked ${RUN_ID}\"}"
+
+echo "[Menu] 5. Staff admin call -> 403"
+call POST /auth/login 200 '{"email":"staff@canteen.local","password":"staff123"}'
+call POST /admin/foods 403 "{\"categoryId\":1,\"foodName\":\"Blocked ${RUN_ID}\",\"price\":10.00}"
+
+echo "[Menu] 6. Admin login -> 200"
+call POST /auth/login 200 '{"email":"admin@canteen.local","password":"admin123"}'
+
+echo "[Menu] 7. Admin creates category -> 201"
+call POST /admin/categories 201 "{\"categoryName\":\"${CATEGORY_NAME}\",\"description\":\"Menu test category\"}"
+CATEGORY_ID=$(json_value categoryId)
+test -n "$CATEGORY_ID"
+
+echo "[Menu] 8. Duplicate category name -> 409"
+call POST /admin/categories 409 "{\"categoryName\":\"${CATEGORY_NAME}\"}"
+
+echo "[Menu] 9. Invalid price -> 400"
+call POST /admin/foods 400 "{\"categoryId\":${CATEGORY_ID},\"foodName\":\"Bad Price ${RUN_ID}\",\"price\":0}"
+
+echo "[Menu] 10. Unknown category -> 404"
+call POST /admin/foods 404 "{\"categoryId\":999999,\"foodName\":\"No Category ${RUN_ID}\",\"price\":10.00}"
+
+echo "[Menu] 11. Admin creates food -> 201"
+call POST /admin/foods 201 "{\"categoryId\":${CATEGORY_ID},\"foodName\":\"Test Food ${RUN_ID}\",\"description\":\"Menu test item\",\"price\":12.50,\"availability\":true}"
+FOOD_ID=$(json_value foodId)
+test -n "$FOOD_ID"
+
+echo "[Menu] 12. Public food details -> 200"
+call GET "/foods/${FOOD_ID}" 200
+test "$(json_value foodName)" = "Test Food ${RUN_ID}"
+
+echo "[Menu] 13. Admin updates food price -> 200"
+call PUT "/admin/foods/${FOOD_ID}" 200 "{\"categoryId\":${CATEGORY_ID},\"foodName\":\"Test Food ${RUN_ID}\",\"description\":\"Updated item\",\"price\":99.50,\"availability\":true}"
+test "$(json_value price)" = "99.5"
+
+echo "[Menu] 14. Update unknown food -> 404"
+call PUT /admin/foods/999999 404 "{\"categoryId\":${CATEGORY_ID},\"foodName\":\"Missing ${RUN_ID}\",\"price\":10.00}"
+
+echo "[Menu] 15. Update unknown category -> 404"
+call PUT /admin/categories/999999 404 "{\"categoryName\":\"Missing ${RUN_ID}\"}"
+
+echo "[Menu] 16. Toggle availability off -> 200"
+call PATCH "/admin/foods/${FOOD_ID}/availability?available=false" 200
+test "$(json_value availability)" = "False"
+
+echo "[Menu] 17. Unavailable food still appears in public list -> 200"
+call GET /foods 200
+python3 - "$RESP_FILE" "$FOOD_ID" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+item = next(f for f in data if f["foodId"] == int(sys.argv[2]))
+assert item["availability"] is False, item
+PY
+
+echo "[Menu] 18. Deactivate food -> 200"
+call PATCH "/admin/foods/${FOOD_ID}/deactivate" 200
+test "$(json_value active)" = "False"
+
+echo "[Menu] 19. Deactivated food details -> 404"
+call GET "/foods/${FOOD_ID}" 404
+
+echo "[Menu] 20. Deactivated food is hidden from public list"
+call GET /foods 200
+python3 - "$RESP_FILE" "$FOOD_ID" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert not any(f["foodId"] == int(sys.argv[2]) for f in data), data
+PY
+
+echo "[Menu] 21. Delete category that still has food -> 409"
+call DELETE "/admin/categories/${CATEGORY_ID}" 409
+
+echo "[Menu] 22. Create and delete an empty category -> 200"
+call POST /admin/categories 201 "{\"categoryName\":\"${EMPTY_CATEGORY_NAME}\"}"
+EMPTY_CATEGORY_ID=$(json_value categoryId)
+call DELETE "/admin/categories/${EMPTY_CATEGORY_ID}" 200
+
+echo "[Menu] 23. Delete missing category -> 404"
+call DELETE "/admin/categories/${EMPTY_CATEGORY_ID}" 404
+
+echo "[Menu] PASS"
