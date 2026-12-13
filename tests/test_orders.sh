@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE_URL="${BASE_URL:-http://localhost:8080}"
+API="${BASE_URL}/api"
+COOKIE_JAR=$(mktemp)
+COOKIE_A=$(mktemp)
+COOKIE_B=$(mktemp)
+COOKIE_STAFF=$(mktemp)
+COOKIE_ADMIN=$(mktemp)
+RESP_FILE=$(mktemp)
+SLOT_FILE=$(mktemp)
+TODAY_SLOT_FILE=$(mktemp)
+FOOD_FILE=$(mktemp)
+CODE_A_FILE=$(mktemp)
+CODE_B_FILE=$(mktemp)
+
+RUN_ID="$(date +%s)_$$"
+TODAY=$(date +%F)
+ORDER_DATE=$(date -d "+5 days" +%F)
+EMAIL_A="order_test_a_${RUN_ID}@canteen.local"
+EMAIL_B="order_test_b_${RUN_ID}@canteen.local"
+INACTIVE_FOOD_NAME="Order Test Food ${RUN_ID}"
+
+# Direct database access for cleanup. Defaults match application.properties.
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-3306}"
+DB_NAME="${DB_NAME:-smart_canteen}"
+DB_USER="${DB_USER:-jdbcuser}"
+DB_PASS="${DB_PASS:-jdbc_user}"
+
+have_db() {
+    command -v mariadb >/dev/null 2>&1
+}
+
+# Run one SQL statement and print the result without headers.
+db() {
+    mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" -N -B -e "$1"
+}
+
+# Remove every row this run created: orders of the two test students (items,
+# payments and history cascade), the extra food item, unused slots for the test
+# date, and the test students themselves.
+db_cleanup() {
+    if ! have_db; then
+        echo "[Orders] Skipped test data cleanup: mariadb client not found"
+        return 0
+    fi
+    if ! mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" <<SQL
+DELETE o FROM orders o
+  JOIN users u ON u.user_id = o.user_id
+ WHERE u.email LIKE 'order\\_test\\_%@canteen.local';
+DELETE FROM food_items WHERE food_name = '${INACTIVE_FOOD_NAME}';
+DELETE FROM pickup_slots
+ WHERE slot_date = '${ORDER_DATE}'
+   AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
+DELETE FROM users WHERE email LIKE 'order\\_test\\_%@canteen.local';
+SQL
+    then
+        echo "[Orders] Skipped test data cleanup: cannot connect to ${DB_NAME} at ${DB_HOST}:${DB_PORT}"
+        return 0
+    fi
+    echo "[Orders] Removed test orders, slots and users for run ${RUN_ID}"
+    return 0
+}
+
+cleanup() {
+    rm -f "$COOKIE_JAR" "$COOKIE_A" "$COOKIE_B" "$COOKIE_STAFF" "$COOKIE_ADMIN" \
+        "$RESP_FILE" "$SLOT_FILE" "$TODAY_SLOT_FILE" "$FOOD_FILE" "$CODE_A_FILE" "$CODE_B_FILE"
+    db_cleanup
+}
+trap cleanup EXIT
+
+# call METHOD PATH EXPECTED_STATUS [JSON_BODY] [COOKIE_JAR]
+call() {
+    local method="$1" path="$2" expected="$3" body="${4:-}" jar="${5:-$COOKIE_JAR}"
+    local args=(-s -o "$RESP_FILE" -w "%{http_code}" -X "$method" -b "$jar" -c "$jar")
+    if [ -n "$body" ]; then
+        args+=(-H "Content-Type: application/json" -d "$body")
+    fi
+    local code
+    code=$(curl "${args[@]}" "${API}${path}")
+    if [ "$code" != "$expected" ]; then
+        echo "FAILED: ${method} ${path} -> expected ${expected}, got ${code}"
+        cat "$RESP_FILE"; echo ""
+        exit 1
+    fi
+}
+
+json_value() {
+    python3 - "$RESP_FILE" "$1" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+for key in sys.argv[2].split("."):
+    data = data[key]
+print(data)
+PY
+}
+
+# login EMAIL PASSWORD COOKIE_JAR
+login() {
+    local email="$1" password="$2" jar="$3"
+    local code
+    code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST -H "Content-Type: application/json" \
+        -d "{\"email\":\"${email}\",\"password\":\"${password}\"}" -c "$jar" "${API}/auth/login")
+    test "$code" = "200"
+}
+
+# register EMAIL NAME
+register() {
+    local email="$1" name="$2"
+    local code
+    code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST -H "Content-Type: application/json" \
+        -d "{\"name\":\"${name}\",\"email\":\"${email}\",\"password\":\"secret123\"}" "${API}/auth/register")
+    test "$code" = "201"
+}
+
+refresh_slots() {
+    curl -s -b "$COOKIE_A" -c "$COOKIE_A" "${API}/slots?date=${ORDER_DATE}" -o "$SLOT_FILE"
+}
+
+# booked_count SLOT_ID -> prints the booked count from the last slot list
+booked_count() {
+    python3 - "$SLOT_FILE" "$1" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+slot = next(s for s in data if s["slotId"] == int(sys.argv[2]))
+print(slot["bookedCount"])
+PY
+}
+
+my_order_count() {
+    python3 - "$RESP_FILE" <<'PY'
+import json, sys
+print(len(json.load(open(sys.argv[1]))))
+PY
+}
+
+echo "[Orders] 1. Anonymous checkout -> 401 with the shared error body"
+call POST /orders 401 '{"orderType":"SCHEDULED","slotId":1,"paymentMethod":"COUNTER","items":[{"foodId":1,"quantity":1}]}'
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 401 and data["error"] == "Unauthorized", data
+assert data["message"], data
+PY
+
+echo "[Orders] 2. Staff checkout -> 403"
+login staff@canteen.local staff123 "$COOKIE_STAFF"
+call POST /orders 403 '{"orderType":"SCHEDULED","slotId":1,"paymentMethod":"COUNTER","items":[{"foodId":1,"quantity":1}]}' "$COOKIE_STAFF"
+
+echo "[Orders] 3. Register and log in two test students"
+register "$EMAIL_A" "Order Test A"
+register "$EMAIL_B" "Order Test B"
+login "$EMAIL_A" secret123 "$COOKIE_A"
+login "$EMAIL_B" secret123 "$COOKIE_B"
+
+echo "[Orders] 4. Slot list for the order date -> 200"
+refresh_slots
+python3 - "$SLOT_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert len(data) == 32, len(data)
+PY
+FIRST_SLOT_ID=$(python3 - "$SLOT_FILE" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))[0]["slotId"])
+PY
+)
+LAST_SLOT_ID=$(python3 - "$SLOT_FILE" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))[-1]["slotId"])
+PY
+)
+BOOKED_BEFORE=$(booked_count "$FIRST_SLOT_ID")
+
+curl -s -o "$FOOD_FILE" "${API}/foods"
+UNAVAILABLE_FOOD_ID=$(python3 - "$FOOD_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+item = next(f for f in data if f["availability"] is False)
+print(item["foodId"])
+PY
+)
+
+echo "[Orders] 5. Unknown order type -> 400"
+call POST /orders 400 "{\"orderType\":\"LATER\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[{\"foodId\":1,\"quantity\":1}]}" "$COOKIE_A"
+
+echo "[Orders] 6. Empty cart -> 400"
+call POST /orders 400 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[]}" "$COOKIE_A"
+
+echo "[Orders] 7. Bad quantity -> 400"
+call POST /orders 400 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[{\"foodId\":1,\"quantity\":0}]}" "$COOKIE_A"
+
+echo "[Orders] 8. Unknown food -> 404"
+call POST /orders 404 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[{\"foodId\":999999,\"quantity\":1}]}" "$COOKIE_A"
+
+echo "[Orders] 9. Unavailable food -> 409"
+call POST /orders 409 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[{\"foodId\":${UNAVAILABLE_FOOD_ID},\"quantity\":1}]}" "$COOKIE_A"
+
+echo "[Orders] 10. Deactivated food -> 409"
+login admin@canteen.local admin123 "$COOKIE_ADMIN"
+CATEGORY_ID=$(python3 - "$FOOD_FILE" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))[0]["categoryId"])
+PY
+)
+call POST /admin/foods 201 "{\"categoryId\":${CATEGORY_ID},\"foodName\":\"${INACTIVE_FOOD_NAME}\",\"price\":10.00}" "$COOKIE_ADMIN"
+INACTIVE_FOOD_ID=$(json_value foodId)
+call PATCH "/admin/foods/${INACTIVE_FOOD_ID}/deactivate" 200 "" "$COOKIE_ADMIN"
+call POST /orders 409 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[{\"foodId\":${INACTIVE_FOOD_ID},\"quantity\":1}]}" "$COOKIE_A"
+
+echo "[Orders] 11. Instant order for another day -> 400"
+call POST /orders 400 "{\"orderType\":\"INSTANT\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[{\"foodId\":1,\"quantity\":1}]}" "$COOKIE_A"
+
+echo "[Orders] 12. Counter order is accepted and the server sets the total"
+mapfile -t ITEM_LINES < <(python3 - "$FOOD_FILE" <<'PY'
+import json, sys
+foods = [f for f in json.load(open(sys.argv[1])) if f["availability"] and f["active"]]
+first, second = foods[0], foods[1]
+items = [{"foodId": first["foodId"], "quantity": 2}, {"foodId": second["foodId"], "quantity": 1}]
+print(json.dumps(items))
+print(f"{first['price'] * 2 + second['price']:.2f}")
+PY
+)
+ITEMS_JSON="${ITEM_LINES[0]}"
+EXPECTED_TOTAL="${ITEM_LINES[1]}"
+COUNTER_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}"
+call POST /orders 201 "$COUNTER_BODY" "$COOKIE_A"
+COUNTER_ORDER_ID=$(json_value order.orderId)
+python3 - "$RESP_FILE" "$EXPECTED_TOTAL" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+expected = float(sys.argv[2])
+assert data["order"]["orderStatus"] == "ACCEPTED", data["order"]
+assert abs(float(data["order"]["totalAmount"]) - expected) < 0.001, data["order"]
+assert data["payment"]["paymentMethod"] == "COUNTER", data["payment"]
+assert data["payment"]["paymentStatus"] == "PENDING", data["payment"]
+assert data["payment"]["transactionRef"] is None, data["payment"]
+assert data["payment"]["paymentDate"] is None, data["payment"]
+assert len(data["items"]) == 2, data["items"]
+assert abs(sum(float(i["subtotal"]) for i in data["items"]) - float(data["order"]["totalAmount"])) < 0.001, data
+assert data["statusHistory"][0]["newStatus"] == "ACCEPTED", data["statusHistory"]
+assert data["statusHistory"][0]["oldStatus"] is None, data["statusHistory"]
+PY
+refresh_slots
+test "$(booked_count "$FIRST_SLOT_ID")" = "$((BOOKED_BEFORE + 1))"
+
+echo "[Orders] 13. Order details keep the food name snapshot -> 200"
+call GET "/orders/${COUNTER_ORDER_ID}" 200 "" "$COOKIE_A"
+python3 - "$RESP_FILE" "$COUNTER_ORDER_ID" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["order"]["orderId"] == int(sys.argv[2]), data["order"]
+assert data["slot"]["slotId"] == data["order"]["slotId"], data
+for item in data["items"]:
+    assert item["foodNameSnapshot"], item
+    assert float(item["unitPrice"]) > 0, item
+    assert float(item["subtotal"]) > 0, item
+    assert abs(float(item["subtotal"]) - float(item["unitPrice"]) * item["quantity"]) < 0.001, item
+PY
+
+echo "[Orders] 14. Student history contains the order -> 200"
+call GET /orders/my 200 "" "$COOKIE_A"
+ORDER_COUNT_A=$(my_order_count)
+python3 - "$RESP_FILE" "$COUNTER_ORDER_ID" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+order = next(o for o in data if o["order"]["orderId"] == int(sys.argv[2]))
+assert order["order"]["orderId"] == int(sys.argv[2]), order
+PY
+
+echo "[Orders] 15. Another student cannot read or cancel it -> 403"
+call GET "/orders/${COUNTER_ORDER_ID}" 403 "" "$COOKIE_B"
+call PUT "/orders/${COUNTER_ORDER_ID}/cancel" 403 "" "$COOKIE_B"
+
+echo "[Orders] 16. Failed online payment -> 402 and no order or capacity used"
+FAILED_ONLINE_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"ONLINE\",\"simulatePaymentSuccess\":false,\"items\":${ITEMS_JSON}}"
+call POST /orders 402 "$FAILED_ONLINE_BODY" "$COOKIE_A"
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 402, data
+assert data["message"], data
+PY
+call GET /orders/my 200 "" "$COOKIE_A"
+test "$(my_order_count)" = "$ORDER_COUNT_A"
+refresh_slots
+test "$(booked_count "$FIRST_SLOT_ID")" = "$((BOOKED_BEFORE + 1))"
+
+echo "[Orders] 17. Successful online payment -> 201 with a PAID payment"
+ONLINE_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"ONLINE\",\"simulatePaymentSuccess\":true,\"items\":${ITEMS_JSON}}"
+call POST /orders 201 "$ONLINE_BODY" "$COOKIE_A"
+ONLINE_ORDER_ID=$(json_value order.orderId)
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["order"]["orderStatus"] == "ACCEPTED", data["order"]
+assert data["payment"]["paymentMethod"] == "ONLINE", data["payment"]
+assert data["payment"]["paymentStatus"] == "PAID", data["payment"]
+assert data["payment"]["transactionRef"], data["payment"]
+assert data["payment"]["paymentDate"], data["payment"]
+PY
+refresh_slots
+test "$(booked_count "$FIRST_SLOT_ID")" = "$((BOOKED_BEFORE + 2))"
+
+echo "[Orders] 18. Owner cancels an ACCEPTED order and capacity is released once"
+call PUT "/orders/${COUNTER_ORDER_ID}/cancel" 200 "" "$COOKIE_A"
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["order"]["orderStatus"] == "CANCELLED", data["order"]
+statuses = [(h["oldStatus"], h["newStatus"]) for h in data["statusHistory"]]
+assert ("ACCEPTED", "CANCELLED") in statuses, statuses
+PY
+refresh_slots
+test "$(booked_count "$FIRST_SLOT_ID")" = "$((BOOKED_BEFORE + 1))"
+call PUT "/orders/${COUNTER_ORDER_ID}/cancel" 409 "" "$COOKIE_A"
+call PUT "/orders/999999/cancel" 404 "" "$COOKIE_A"
+refresh_slots
+test "$(booked_count "$FIRST_SLOT_ID")" = "$((BOOKED_BEFORE + 1))"
+
+echo "[Orders] 19. Two checkouts race for the last free place -> one 201, one 409"
+if have_db; then
+    EXISTING=$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${LAST_SLOT_ID};")
+    test "$EXISTING" = "0"
+    db "UPDATE pickup_slots SET booked_count = max_capacity - 1 WHERE slot_id = ${LAST_SLOT_ID};"
+    RACE_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${LAST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}"
+    curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+        -b "$COOKIE_A" -d "$RACE_BODY" "${API}/orders" > "$CODE_A_FILE" &
+    RACE_A=$!
+    curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+        -b "$COOKIE_B" -d "$RACE_BODY" "${API}/orders" > "$CODE_B_FILE" &
+    RACE_B=$!
+    wait "$RACE_A" "$RACE_B"
+    CODES=$(printf '%s\n' "$(cat "$CODE_A_FILE")" "$(cat "$CODE_B_FILE")" | sort | tr '\n' ' ')
+    echo "[Orders] race results: ${CODES}"
+    test "$CODES" = "201 409 "
+    test "$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${LAST_SLOT_ID};")" = "20"
+    test "$(db "SELECT max_capacity FROM pickup_slots WHERE slot_id = ${LAST_SLOT_ID};")" = "20"
+    test "$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${LAST_SLOT_ID};")" = "1"
+    test "$(db "SELECT COUNT(*) FROM pickup_slots WHERE booked_count > max_capacity;")" = "0"
+else
+    echo "[Orders] Skipped last-seat race: mariadb client not found"
+fi
+
+echo "[Orders] 20. Instant order for today's next slot -> 201 (skipped if no slot is left today)"
+curl -s -b "$COOKIE_A" -c "$COOKIE_A" "${API}/slots?date=${TODAY}" -o "$TODAY_SLOT_FILE"
+TODAY_SLOTS=$(python3 - "$TODAY_SLOT_FILE" <<'PY'
+import json, sys
+print(len(json.load(open(sys.argv[1]))))
+PY
+)
+if [ "$TODAY_SLOTS" -gt 0 ]; then
+    TODAY_SLOT_ID=$(python3 - "$TODAY_SLOT_FILE" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))[0]["slotId"])
+PY
+)
+    call POST /orders 201 "{\"orderType\":\"INSTANT\",\"slotId\":${TODAY_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}" "$COOKIE_A"
+    python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["order"]["orderType"] == "INSTANT", data["order"]
+assert data["order"]["orderStatus"] == "ACCEPTED", data["order"]
+PY
+else
+    echo "[Orders] Skipped instant order: no slot is left today"
+fi
+
+echo "[Orders] 21. Staff and admin may read an order -> 200"
+call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_STAFF"
+call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_ADMIN"
+
+echo "[Orders] PASS"
