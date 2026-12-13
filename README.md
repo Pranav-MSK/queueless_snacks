@@ -110,7 +110,7 @@ Logged in (any role):
 ## Order APIs
 
 STUDENT only:
-- `POST /api/orders` — Place one order. Returns 201 with the full order view
+- `POST /api/orders` — Place one order. Returns 201 with the full order view. A repeated `idempotencyKey` returns the same order with 200
 - `GET /api/orders/my` — Own order history, newest first
 - `GET /api/orders/{id}` — Own order details. STAFF and ADMIN may read any order
 - `PUT /api/orders/{id}/cancel` — Cancel an own `ACCEPTED` order
@@ -123,6 +123,7 @@ Checkout body:
   "slotId": 412,
   "paymentMethod": "ONLINE",
   "simulatePaymentSuccess": true,
+  "idempotencyKey": "d1f7c0a4-7e2b-4f39-9a55-6c1b2f8e0a11",
   "items": [{ "foodId": 1, "quantity": 2 }, { "foodId": 3, "quantity": 1 }]
 }
 ```
@@ -137,6 +138,7 @@ Rules, all checked on the server:
 - A full slot gives 409 `Pickup slot is full` and no order
 - `COUNTER` starts with a `PENDING` payment. `ONLINE` with `simulatePaymentSuccess: true` starts `PAID` with a `SIM-...` reference
 - `ONLINE` without a successful simulation gives 402 and nothing is saved
+- `idempotencyKey` is optional and up to 64 characters. Make one value per checkout attempt and send the same value on a retry. The server stores one order per key and per student, so a double submit cannot place two orders. The unique index `uq_order_user_idem` enforces this, and a replay answers 200 with the first order
 - Cancelling is allowed only while the order is `ACCEPTED`. It releases the slot place once and returns `CANCELLED`
 
 Order view (abbreviated):

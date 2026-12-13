@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -47,6 +48,11 @@ import java.util.UUID;
 public class OrderService {
 
     private static final int MAX_QUANTITY = 20;
+
+    /**
+     * One checkout result. A repeated key returns `created = false`.
+     */
+    public record Placed(OrderDetailResponse order, boolean created) {}
 
     private final OrderDao orderDao;
     private final OrderItemDao orderItemDao;
@@ -79,9 +85,16 @@ public class OrderService {
      * Places one order for a student. Capacity is reserved inside the same
      * transaction as the order, items, payment and first history row.
      */
-    public OrderDetailResponse placeOrder(int userId, CheckoutRequest request) throws SQLException {
+    public Placed placeOrder(int userId, CheckoutRequest request) throws SQLException {
         if (request == null) {
             throw ApiException.badRequest("Checkout payload is required");
+        }
+        String idempotencyKey = parseIdempotencyKey(request.getIdempotencyKey());
+        if (idempotencyKey != null) {
+            Optional<Order> earlier = orderDao.findByUserIdAndKey(userId, idempotencyKey);
+            if (earlier.isPresent()) {
+                return new Placed(assemble(earlier.get()), false);
+            }
         }
         OrderType orderType = parseOrderType(request.getOrderType());
         PaymentMethod paymentMethod = parsePaymentMethod(request.getPaymentMethod());
@@ -100,6 +113,7 @@ public class OrderService {
         order.setOrderType(orderType);
         order.setTotalAmount(total);
         order.setOrderStatus(OrderStatus.ACCEPTED);
+        order.setIdempotencyKey(idempotencyKey);
 
         try (Connection conn = dbConnectionUtil.getConnection()) {
             conn.setAutoCommit(false);
@@ -115,14 +129,46 @@ public class OrderService {
                 paymentDao.create(conn, buildPayment(order, paymentMethod));
                 orderStatusHistoryDao.create(conn, buildHistory(order.getOrderId(), null, OrderStatus.ACCEPTED, userId));
                 conn.commit();
-            } catch (RuntimeException | SQLException ex) {
+            } catch (SQLException ex) {
+                conn.rollback();
+                // A second request with the same key can pass the first check
+                // and then lose the insert race. The unique index rejects it
+                // here, so answer with the order the winner made.
+                Placed replay = findReplay(userId, idempotencyKey);
+                if (replay != null) {
+                    return replay;
+                }
+                throw ex;
+            } catch (RuntimeException ex) {
                 conn.rollback();
                 throw ex;
             } finally {
                 conn.setAutoCommit(true);
             }
         }
-        return buildDetail(order.getOrderId());
+        return new Placed(buildDetail(order.getOrderId()), true);
+    }
+
+    private Placed findReplay(int userId, String idempotencyKey) throws SQLException {
+        if (idempotencyKey == null) {
+            return null;
+        }
+        Optional<Order> earlier = orderDao.findByUserIdAndKey(userId, idempotencyKey);
+        return earlier.isPresent() ? new Placed(assemble(earlier.get()), false) : null;
+    }
+
+    private String parseIdempotencyKey(String value) {
+        if (value == null) {
+            return null;
+        }
+        String key = value.trim();
+        if (key.isEmpty()) {
+            return null;
+        }
+        if (key.length() > 64) {
+            throw ApiException.badRequest("idempotencyKey must be 64 characters or less");
+        }
+        return key;
     }
 
     public List<OrderDetailResponse> listMyOrders(int userId) throws SQLException {

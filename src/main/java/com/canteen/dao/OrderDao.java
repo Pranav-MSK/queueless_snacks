@@ -32,8 +32,8 @@ public class OrderDao {
 
     public Order create(Connection conn, Order order) throws SQLException {
         String sql = """
-                INSERT INTO orders (user_id, slot_id, order_type, total_amount, order_status)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO orders (user_id, slot_id, order_type, total_amount, order_status, idempotency_key)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setInt(1, order.getUserId());
@@ -41,6 +41,7 @@ public class OrderDao {
             ps.setString(3, order.getOrderType().name());
             ps.setBigDecimal(4, order.getTotalAmount());
             ps.setString(5, order.getOrderStatus().name());
+            ps.setString(6, order.getIdempotencyKey());
             ps.executeUpdate();
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next()) {
@@ -79,6 +80,25 @@ public class OrderDao {
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+            }
+        }
+    }
+
+    /**
+     * Finds the order that one student already placed with this key.
+     */
+    public Optional<Order> findByUserIdAndKey(int userId, String idempotencyKey) throws SQLException {
+        String sql = """
+                SELECT order_id, user_id, slot_id, order_type, order_date, total_amount, order_status
+                FROM orders
+                WHERE user_id = ? AND idempotency_key = ?
+                """;
+        try (Connection conn = dbConnectionUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            ps.setString(2, idempotencyKey);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
             }
