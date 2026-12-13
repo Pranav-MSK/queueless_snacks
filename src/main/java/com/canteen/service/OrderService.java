@@ -208,6 +208,7 @@ public class OrderService {
                     throw ApiException.conflict("Only accepted orders can be cancelled");
                 }
                 orderDao.updateStatus(conn, orderId, OrderStatus.CANCELLED);
+                paymentDao.markRefunded(conn, orderId);
                 pickupSlotDao.decrementBookedCount(conn, order.getSlotId());
                 orderStatusHistoryDao.create(conn,
                         buildHistory(orderId, OrderStatus.ACCEPTED, OrderStatus.CANCELLED, userId));
