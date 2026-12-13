@@ -8,6 +8,7 @@ import com.canteen.model.PaymentStatus;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 
 /**
  * One row of the staff queue for a pickup date, built from one joined query.
@@ -24,5 +25,6 @@ public record StaffOrderSummary(
         BigDecimal totalAmount,
         OrderStatus orderStatus,
         PaymentMethod paymentMethod,
-        PaymentStatus paymentStatus) {
+        PaymentStatus paymentStatus,
+        List<StaffQueueItem> items) {
 }

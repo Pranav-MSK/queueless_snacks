@@ -1,6 +1,7 @@
 package com.canteen.dao;
 
 import com.canteen.dto.StaffOrderSummary;
+import com.canteen.dto.StaffQueueItem;
 import com.canteen.model.Order;
 import com.canteen.model.OrderStatus;
 import com.canteen.model.OrderType;
@@ -170,42 +171,63 @@ public class OrderDao {
 
     /**
      * Reads the staff queue for one pickup date with a single query:
-     * the order, its slot, the student name and the payment.
+     * the order, its slot, the student name, the payment and the food lines.
+     * The query returns one row per food line, so the rows are grouped back
+     * into one queue row per order. Staff need no second call per order.
      */
     public List<StaffOrderSummary> findStaffQueue(LocalDate date) throws SQLException {
         String sql = """
                 SELECT o.order_id, o.user_id, u.name AS student_name, o.slot_id,
                        s.slot_date, s.start_time, s.end_time,
                        o.order_type, o.total_amount, o.order_status,
-                       p.payment_method, p.payment_status
+                       p.payment_method, p.payment_status,
+                       i.food_id, i.food_name_snapshot, i.quantity, i.unit_price, i.subtotal
                 FROM orders o
                 JOIN pickup_slots s ON s.slot_id = o.slot_id
                 JOIN users u ON u.user_id = o.user_id
                 LEFT JOIN payments p ON p.order_id = o.order_id
+                LEFT JOIN order_items i ON i.order_id = o.order_id
                 WHERE s.slot_date = ?
-                ORDER BY s.start_time ASC, o.order_id ASC
+                ORDER BY s.start_time ASC, o.order_id ASC, i.order_item_id ASC
                 """;
         List<StaffOrderSummary> queue = new ArrayList<>();
+        StaffOrderSummary current = null;
+        List<StaffQueueItem> items = List.of();
         try (Connection conn = dbConnectionUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setDate(1, Date.valueOf(date));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    String method = rs.getString("payment_method");
-                    String status = rs.getString("payment_status");
-                    queue.add(new StaffOrderSummary(
-                            rs.getInt("order_id"),
-                            rs.getInt("user_id"),
-                            rs.getString("student_name"),
-                            rs.getInt("slot_id"),
-                            rs.getDate("slot_date").toLocalDate(),
-                            rs.getTime("start_time").toLocalTime(),
-                            rs.getTime("end_time").toLocalTime(),
-                            OrderType.valueOf(rs.getString("order_type")),
-                            rs.getBigDecimal("total_amount"),
-                            OrderStatus.valueOf(rs.getString("order_status")),
-                            method == null ? null : PaymentMethod.valueOf(method),
-                            status == null ? null : PaymentStatus.valueOf(status)));
+                    int orderId = rs.getInt("order_id");
+                    if (current == null || current.orderId() != orderId) {
+                        items = new ArrayList<>();
+                        String method = rs.getString("payment_method");
+                        String status = rs.getString("payment_status");
+                        current = new StaffOrderSummary(
+                                orderId,
+                                rs.getInt("user_id"),
+                                rs.getString("student_name"),
+                                rs.getInt("slot_id"),
+                                rs.getDate("slot_date").toLocalDate(),
+                                rs.getTime("start_time").toLocalTime(),
+                                rs.getTime("end_time").toLocalTime(),
+                                OrderType.valueOf(rs.getString("order_type")),
+                                rs.getBigDecimal("total_amount"),
+                                OrderStatus.valueOf(rs.getString("order_status")),
+                                method == null ? null : PaymentMethod.valueOf(method),
+                                status == null ? null : PaymentStatus.valueOf(status),
+                                items);
+                        queue.add(current);
+                    }
+                    int foodId = rs.getInt("food_id");
+                    if (!rs.wasNull()) {
+                        items.add(new StaffQueueItem(
+                                foodId,
+                                rs.getString("food_name_snapshot"),
+                                rs.getInt("quantity"),
+                                rs.getBigDecimal("unit_price"),
+                                rs.getBigDecimal("subtotal")));
+                    }
                 }
             }
         }
