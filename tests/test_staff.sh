@@ -41,7 +41,8 @@ DELETE FROM pickup_slots
  WHERE slot_date = '${TEST_DATE}'
    AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
 DELETE FROM pickup_slots
- WHERE slot_date IN ('2000-01-01', '2000-01-02')
+ WHERE (slot_date = '2000-01-05'
+        OR (slot_date = CURDATE() AND start_time IN ('03:07:42', '03:07:43')))
    AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
 DELETE FROM users WHERE email LIKE 'staff\\\\_test\\\\_%@canteen.local';
 SQL
@@ -393,9 +394,11 @@ call PUT "/staff/orders/${ORDER_ID}/status" 409 '{"status":"NO_SHOW"}'
 
 if have_db; then
     test "$(db "SELECT COUNT(*) FROM order_status_history WHERE order_id = ${NO_SHOW_ORDER_ID};")" = "1"
-    # Move the two slots into the past, so their orders count as missed pickups.
-    db "UPDATE pickup_slots SET slot_date = '2000-01-01', start_time = '03:00:00', end_time = '03:15:00' WHERE slot_id = ${SLOT_E};"
-    db "UPDATE pickup_slots SET slot_date = '2000-01-02', start_time = '03:00:00', end_time = '03:15:00' WHERE slot_id = ${SLOT_D};"
+    # Move the two slots just past their end, inside the 2-minute grace, so the
+    # timer leaves these orders to the staff calls below.
+    SLOT_END_SQL="IF(CURTIME() < '00:00:10', '00:00:00', SUBTIME(CURTIME(), '00:00:05'))"
+    db "UPDATE pickup_slots SET slot_date = CURDATE(), start_time = '03:07:42', end_time = ${SLOT_END_SQL} WHERE slot_id = ${SLOT_E};"
+    db "UPDATE pickup_slots SET slot_date = CURDATE(), start_time = '03:07:43', end_time = ${SLOT_END_SQL} WHERE slot_id = ${SLOT_D};"
 
     echo "[Staff] 19a. No-show after the slot ends -> 200 with one history row"
     call PUT "/staff/orders/${NO_SHOW_ORDER_ID}/status" 200 '{"status":"NO_SHOW"}'
@@ -424,6 +427,40 @@ assert pairs == [(None, "ACCEPTED"), ("ACCEPTED", "NO_SHOW")], pairs
 PY
 else
     echo "[Staff] Skipped no-show after slot end: mariadb client not found"
+fi
+
+echo "[Staff] 20. The timer closes an open order after its slot ends"
+AUTO_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_F},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}"
+call POST /orders 201 "$AUTO_BODY" "$COOKIE_STUDENT"
+AUTO_ORDER_ID=$(json_value order.orderId)
+if have_db; then
+    db "UPDATE pickup_slots SET slot_date = '2000-01-05', start_time = '03:00:00', end_time = '03:15:00' WHERE slot_id = ${SLOT_F};"
+    AUTO_STATUS=""
+    for _ in $(seq 1 25); do
+        sleep 2
+        call GET "/orders/${AUTO_ORDER_ID}" 200 "" "$COOKIE_STAFF"
+        AUTO_STATUS=$(json_value order.orderStatus)
+        if [ "$AUTO_STATUS" = "NO_SHOW" ]; then
+            break
+        fi
+    done
+    test "$AUTO_STATUS" = "NO_SHOW"
+    python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["order"]["orderStatus"] == "NO_SHOW", data["order"]
+pairs = [(h["oldStatus"], h["newStatus"]) for h in data["statusHistory"]]
+assert pairs[-1] == ("ACCEPTED", "NO_SHOW"), pairs
+assert data["statusHistory"][-1]["changedBy"] is None, data["statusHistory"]
+assert data["payment"]["paymentStatus"] == "PENDING", data["payment"]
+PY
+    test "$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${SLOT_F};")" = "1"
+
+    echo "[Staff] 20a. A future slot is not closed by the timer"
+    call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_STAFF"
+    test "$(json_value order.orderStatus)" = "READY_FOR_PICKUP"
+else
+    echo "[Staff] Skipped timer check: mariadb client not found"
 fi
 
 echo "[Staff] PASS"

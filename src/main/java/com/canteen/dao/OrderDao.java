@@ -18,6 +18,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -54,6 +55,33 @@ public class OrderDao {
             }
             return order;
         }
+    }
+
+    /**
+     * Ids of open orders whose pickup slot ended before the cutoff, oldest first.
+     */
+    public List<Integer> findOverdueOpenOrderIds(LocalDateTime cutoff, int limit) throws SQLException {
+        String sql = """
+                SELECT o.order_id
+                FROM orders o
+                JOIN pickup_slots s ON s.slot_id = o.slot_id
+                WHERE o.order_status IN ('ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP')
+                  AND TIMESTAMP(s.slot_date, s.end_time) <= ?
+                ORDER BY o.order_id
+                LIMIT ?
+                """;
+        List<Integer> ids = new ArrayList<>();
+        try (Connection conn = dbConnectionUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setTimestamp(1, Timestamp.valueOf(cutoff));
+            ps.setInt(2, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ids.add(rs.getInt("order_id"));
+                }
+            }
+        }
+        return ids;
     }
 
     public Optional<Order> findById(int orderId) throws SQLException {
