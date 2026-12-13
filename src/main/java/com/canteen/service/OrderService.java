@@ -29,6 +29,7 @@ import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -57,6 +58,9 @@ public class OrderService {
     private static final int DEFAULT_STAFF_PAGE_SIZE = 50;
     private static final int MAX_STAFF_PAGE_SIZE = 200;
     private static final int MAX_ACTIVE_PER_SLOT = 2;
+    /** How long staff keep to close a missed pickup by hand. */
+    private static final Duration NO_SHOW_GRACE = Duration.ofMinutes(2);
+    private static final int NO_SHOW_BATCH = 500;
 
     /** The only order status steps staff may make. */
     private static final Map<OrderStatus, OrderStatus> NEXT_STATUS = Map.of(
@@ -377,8 +381,7 @@ public class OrderService {
      */
     private void requireNoShowAllowed(Order order) throws SQLException {
         OrderStatus current = order.getOrderStatus();
-        if (current != OrderStatus.ACCEPTED && current != OrderStatus.PREPARING
-                && current != OrderStatus.READY_FOR_PICKUP) {
+        if (!isOpenStatus(current)) {
             throw ApiException.conflict("Cannot move an order from " + current + " to NO_SHOW");
         }
         PickupSlot slot = pickupSlotDao.findById(order.getSlotId())
@@ -386,6 +389,55 @@ public class OrderService {
         LocalDateTime slotEnd = LocalDateTime.of(slot.getSlotDate(), slot.getEndTime());
         if (LocalDateTime.now(clock).isBefore(slotEnd)) {
             throw ApiException.conflict("A no-show can be set only after the pickup slot ends");
+        }
+    }
+
+    private static boolean isOpenStatus(OrderStatus status) {
+        return status == OrderStatus.ACCEPTED || status == OrderStatus.PREPARING
+                || status == OrderStatus.READY_FOR_PICKUP;
+    }
+
+    /**
+     * Closes abandoned pickups. An open order whose slot ended more than
+     * {@link #NO_SHOW_GRACE} ago becomes NO_SHOW. The grace lets staff still
+     * set the step right after the slot ends. Returns how many it closed.
+     */
+    public int closeMissedPickups() throws SQLException {
+        LocalDateTime cutoff = LocalDateTime.now(clock).minus(NO_SHOW_GRACE);
+        int closed = 0;
+        for (int orderId : orderDao.findOverdueOpenOrderIds(cutoff, NO_SHOW_BATCH)) {
+            if (closeMissedPickup(orderId)) {
+                closed++;
+            }
+        }
+        return closed;
+    }
+
+    /**
+     * Closes one order. The row lock and the status re-check stop a staff
+     * click and this pass from writing two history rows.
+     */
+    private boolean closeMissedPickup(int orderId) throws SQLException {
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                Optional<Order> found = orderDao.findByIdForUpdate(conn, orderId);
+                if (found.isEmpty() || !isOpenStatus(found.get().getOrderStatus())) {
+                    conn.rollback();
+                    return false;
+                }
+                OrderStatus current = found.get().getOrderStatus();
+                orderDao.updateStatus(conn, orderId, OrderStatus.NO_SHOW);
+                orderStatusHistoryDao.create(conn,
+                        buildHistory(orderId, current, OrderStatus.NO_SHOW, null));
+                conn.commit();
+                return true;
+            } catch (RuntimeException | SQLException ex) {
+                conn.rollback();
+                throw ex;
+            } finally {
+                conn.setAutoCommit(true);
+            }
         }
     }
 
@@ -443,7 +495,8 @@ public class OrderService {
         return payment;
     }
 
-    private OrderStatusHistory buildHistory(int orderId, OrderStatus oldStatus, OrderStatus newStatus, int changedBy) {
+    private OrderStatusHistory buildHistory(int orderId, OrderStatus oldStatus, OrderStatus newStatus,
+                                            Integer changedBy) {
         OrderStatusHistory history = new OrderStatusHistory();
         history.setOrderId(orderId);
         history.setOldStatus(oldStatus == null ? null : oldStatus.name());
