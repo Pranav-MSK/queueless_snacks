@@ -303,6 +303,7 @@ public class OrderService {
 
     /**
      * Moves an order one step: ACCEPTED, PREPARING, READY_FOR_PICKUP, COLLECTED.
+     * NO_SHOW closes an open order after its pickup slot ends.
      * The row lock stops two staff clicks from writing two history rows.
      */
     public OrderDetailResponse updateOrderStatus(int staffUserId, int orderId, String status) throws SQLException {
@@ -313,7 +314,9 @@ public class OrderService {
                 Order order = orderDao.findByIdForUpdate(conn, orderId)
                         .orElseThrow(() -> ApiException.notFound("Order not found"));
                 OrderStatus current = order.getOrderStatus();
-                if (NEXT_STATUS.get(current) != target) {
+                if (target == OrderStatus.NO_SHOW) {
+                    requireNoShowAllowed(order);
+                } else if (NEXT_STATUS.get(current) != target) {
                     throw ApiException.conflict("Cannot move an order from " + current + " to " + target);
                 }
                 if (target == OrderStatus.COLLECTED) {
@@ -367,6 +370,26 @@ public class OrderService {
     }
 
     /**
+     * A no-show closes an order the student did not collect. It needs an open
+     * order and a pickup slot that has ended. The slot place stays booked,
+     * because a past slot cannot be booked again. No money moves: a paid
+     * payment stays paid.
+     */
+    private void requireNoShowAllowed(Order order) throws SQLException {
+        OrderStatus current = order.getOrderStatus();
+        if (current != OrderStatus.ACCEPTED && current != OrderStatus.PREPARING
+                && current != OrderStatus.READY_FOR_PICKUP) {
+            throw ApiException.conflict("Cannot move an order from " + current + " to NO_SHOW");
+        }
+        PickupSlot slot = pickupSlotDao.findById(order.getSlotId())
+                .orElseThrow(() -> ApiException.conflict("The order has no pickup slot"));
+        LocalDateTime slotEnd = LocalDateTime.of(slot.getSlotDate(), slot.getEndTime());
+        if (LocalDateTime.now(clock).isBefore(slotEnd)) {
+            throw ApiException.conflict("A no-show can be set only after the pickup slot ends");
+        }
+    }
+
+    /**
      * Stops unpaid food from leaving the counter. The check runs under the
      * order row lock, so a payment cannot slip in between.
      */
@@ -385,7 +408,7 @@ public class OrderService {
         try {
             return OrderStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
-            throw ApiException.badRequest("status must be PREPARING, READY_FOR_PICKUP or COLLECTED");
+            throw ApiException.badRequest("status must be PREPARING, READY_FOR_PICKUP, COLLECTED or NO_SHOW");
         }
     }
 

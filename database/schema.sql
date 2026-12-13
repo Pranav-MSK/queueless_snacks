@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS orders (
     order_type   ENUM('INSTANT', 'SCHEDULED') NOT NULL,
     order_date   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     total_amount DECIMAL(10, 2) NOT NULL CHECK (total_amount >= 0),
-    order_status ENUM('ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COLLECTED', 'CANCELLED')
+    order_status ENUM('ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COLLECTED', 'CANCELLED', 'NO_SHOW')
                  NOT NULL DEFAULT 'ACCEPTED',
     idempotency_key VARCHAR(64) NULL,
     CONSTRAINT uq_order_user_idem UNIQUE (user_id, idempotency_key),

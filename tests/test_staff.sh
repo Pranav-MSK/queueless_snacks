@@ -40,6 +40,9 @@ DELETE o FROM orders o
 DELETE FROM pickup_slots
  WHERE slot_date = '${TEST_DATE}'
    AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
+DELETE FROM pickup_slots
+ WHERE slot_date IN ('2000-01-01', '2000-01-02')
+   AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
 DELETE FROM users WHERE email LIKE 'staff\\\\_test\\\\_%@canteen.local';
 SQL
     then
@@ -132,7 +135,7 @@ echo "[Staff] 5. Student places a counter order for the test date"
 refresh_slots
 mapfile -t SLOT_IDS < <(python3 - "$SLOT_FILE" <<'PY'
 import json, sys
-for slot in json.load(open(sys.argv[1]))[:4]:
+for slot in json.load(open(sys.argv[1]))[:6]:
     print(slot["slotId"])
 PY
 )
@@ -140,6 +143,8 @@ SLOT_A="${SLOT_IDS[0]}"
 SLOT_B="${SLOT_IDS[1]}"
 SLOT_C="${SLOT_IDS[2]}"
 SLOT_D="${SLOT_IDS[3]}"
+SLOT_E="${SLOT_IDS[4]}"
+SLOT_F="${SLOT_IDS[5]}"
 curl -s -o "$FOOD_FILE" "${API}/foods"
 FOOD_ID=$(python3 - "$FOOD_FILE" <<'PY'
 import json, sys
@@ -372,5 +377,53 @@ import json, sys
 data = json.load(open(sys.argv[1]))
 assert data["status"] == 400 and data["message"], data
 PY
+
+echo "[Staff] 19. NO_SHOW closes an open order only after its slot ends"
+NO_SHOW_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_E},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}"
+call POST /orders 201 "$NO_SHOW_BODY" "$COOKIE_STUDENT"
+NO_SHOW_ORDER_ID=$(json_value order.orderId)
+call PUT "/staff/orders/${NO_SHOW_ORDER_ID}/status" 409 '{"status":"NO_SHOW"}'
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 409 and "after the pickup slot ends" in data["message"], data
+PY
+call PUT "/staff/orders/${CANCELLED_ORDER_ID}/status" 409 '{"status":"NO_SHOW"}'
+call PUT "/staff/orders/${ORDER_ID}/status" 409 '{"status":"NO_SHOW"}'
+
+if have_db; then
+    test "$(db "SELECT COUNT(*) FROM order_status_history WHERE order_id = ${NO_SHOW_ORDER_ID};")" = "1"
+    # Move the two slots into the past, so their orders count as missed pickups.
+    db "UPDATE pickup_slots SET slot_date = '2000-01-01', start_time = '03:00:00', end_time = '03:15:00' WHERE slot_id = ${SLOT_E};"
+    db "UPDATE pickup_slots SET slot_date = '2000-01-02', start_time = '03:00:00', end_time = '03:15:00' WHERE slot_id = ${SLOT_D};"
+
+    echo "[Staff] 19a. No-show after the slot ends -> 200 with one history row"
+    call PUT "/staff/orders/${NO_SHOW_ORDER_ID}/status" 200 '{"status":"NO_SHOW"}'
+    python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["order"]["orderStatus"] == "NO_SHOW", data["order"]
+assert data["payment"]["paymentStatus"] == "PENDING", data["payment"]
+pairs = [(h["oldStatus"], h["newStatus"]) for h in data["statusHistory"]]
+assert pairs[-1] == ("ACCEPTED", "NO_SHOW"), pairs
+PY
+    test "$(db "SELECT COUNT(*) FROM order_status_history WHERE order_id = ${NO_SHOW_ORDER_ID} AND new_status = 'NO_SHOW';")" = "1"
+    test "$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${SLOT_E};")" = "1"
+    call PUT "/staff/orders/${NO_SHOW_ORDER_ID}/status" 409 '{"status":"NO_SHOW"}'
+
+    echo "[Staff] 19b. A ready order may also become a no-show"
+    call PUT "/staff/orders/${MULTI_ORDER_ID}/status" 200 '{"status":"NO_SHOW"}'
+    test "$(json_value order.orderStatus)" = "NO_SHOW"
+    call GET "/orders/${MULTI_ORDER_ID}" 200 "" "$COOKIE_STUDENT"
+    python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["order"]["orderStatus"] == "NO_SHOW", data["order"]
+pairs = [(h["oldStatus"], h["newStatus"]) for h in data["statusHistory"]]
+assert pairs == [(None, "ACCEPTED"), ("ACCEPTED", "NO_SHOW")], pairs
+PY
+else
+    echo "[Staff] Skipped no-show after slot end: mariadb client not found"
+fi
 
 echo "[Staff] PASS"
