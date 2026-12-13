@@ -6,8 +6,41 @@ COOKIE_JAR=$(mktemp)
 RESP_FILE=$(mktemp)
 TEST_EMAIL="student_$(date +%s)_$$@canteen.local"
 
+# Direct database access for cleanup. Defaults match application.properties.
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-3306}"
+DB_NAME="${DB_NAME:-smart_canteen}"
+DB_USER="${DB_USER:-jdbcuser}"
+DB_PASS="${DB_PASS:-jdbc_user}"
+
+# Remove the user row this run created. The API has no delete-user endpoint,
+# so the test deletes its own test data directly to keep the database clean.
+# Note: older runs left rows behind. To remove them once, run:
+#   DELETE FROM users
+#    WHERE email LIKE 'student\_%@canteen.local'
+#      AND user_id NOT IN (SELECT user_id FROM orders)
+#      AND user_id NOT IN (SELECT changed_by FROM order_status_history
+#                           WHERE changed_by IS NOT NULL);
+# Or delete one row by its exact email.
+db_cleanup() {
+    if ! command -v mariadb >/dev/null 2>&1; then
+        echo "[Auth] Skipped test data cleanup: mariadb client not found"
+        return 0
+    fi
+    if ! mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" <<SQL
+DELETE FROM users WHERE email = '${TEST_EMAIL}';
+SQL
+    then
+        echo "[Auth] Skipped test data cleanup: cannot connect to ${DB_NAME} at ${DB_HOST}:${DB_PORT}"
+        return 0
+    fi
+    echo "[Auth] Removed test user ${TEST_EMAIL}"
+    return 0
+}
+
 cleanup() {
     rm -f "$COOKIE_JAR" "$RESP_FILE"
+    db_cleanup
 }
 trap cleanup EXIT
 
