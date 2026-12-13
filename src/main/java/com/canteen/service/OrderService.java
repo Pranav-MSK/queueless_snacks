@@ -52,6 +52,10 @@ import java.util.UUID;
 public class OrderService {
 
     private static final int MAX_QUANTITY = 20;
+    private static final int DEFAULT_PAGE_SIZE = 20;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int DEFAULT_STAFF_PAGE_SIZE = 50;
+    private static final int MAX_STAFF_PAGE_SIZE = 200;
     private static final int MAX_ACTIVE_PER_SLOT = 2;
 
     /** The only order status steps staff may make. */
@@ -188,9 +192,12 @@ public class OrderService {
         return key;
     }
 
-    public List<OrderDetailResponse> listMyOrders(int userId) throws SQLException {
+    public List<OrderDetailResponse> listMyOrders(int userId, String pageParam, String sizeParam)
+            throws SQLException {
+        int page = parsePage(pageParam);
+        int size = parseSize(sizeParam, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
         List<OrderDetailResponse> result = new ArrayList<>();
-        for (Order order : orderDao.findByUserId(userId)) {
+        for (Order order : orderDao.findByUserId(userId, size, offset(page, size))) {
             result.add(assemble(order));
         }
         return result;
@@ -244,7 +251,8 @@ public class OrderService {
      * Staff queue for one pickup date. A missing date means today.
      * The list holds every order for that date, cancelled ones included.
      */
-    public List<StaffOrderSummary> staffQueue(String dateParam) throws SQLException {
+    public List<StaffOrderSummary> staffQueue(String dateParam, String pageParam, String sizeParam)
+            throws SQLException {
         LocalDate date = LocalDate.now(clock);
         if (dateParam != null && !dateParam.trim().isEmpty()) {
             try {
@@ -253,7 +261,44 @@ public class OrderService {
                 throw ApiException.badRequest("date must be YYYY-MM-DD");
             }
         }
-        return orderDao.findStaffQueue(date);
+        int page = parsePage(pageParam);
+        int size = parseSize(sizeParam, DEFAULT_STAFF_PAGE_SIZE, MAX_STAFF_PAGE_SIZE);
+        return orderDao.findStaffQueue(date, size, offset(page, size));
+    }
+
+    /** Page numbers start at 1. */
+    private int parsePage(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return 1;
+        }
+        try {
+            int page = Integer.parseInt(value.trim());
+            if (page >= 1) {
+                return page;
+            }
+        } catch (NumberFormatException ignored) {
+            // Falls through to the same error.
+        }
+        throw ApiException.badRequest("page must be a whole number of 1 or more");
+    }
+
+    private int parseSize(String value, int defaultValue, int max) {
+        if (value == null || value.trim().isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            int size = Integer.parseInt(value.trim());
+            if (size >= 1 && size <= max) {
+                return size;
+            }
+        } catch (NumberFormatException ignored) {
+            // Falls through to the same error.
+        }
+        throw ApiException.badRequest("size must be a whole number from 1 to " + max);
+    }
+
+    private long offset(int page, int size) {
+        return (long) (page - 1) * size;
     }
 
     /**

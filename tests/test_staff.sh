@@ -345,4 +345,32 @@ single = next(r for r in rows if r["orderId"] == int(sys.argv[3]))
 assert len(single["items"]) == 1, single
 PY
 
+echo "[Staff] 18. Queue pages with page and size"
+call GET "/staff/orders?date=${TEST_DATE}&page=1&size=1" 200
+QUEUE_ONE_ID=$(python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert len(data) == 1, data
+row = data[0]
+assert row["items"], row
+assert round(sum(float(i["subtotal"]) for i in row["items"]), 2) == round(float(row["totalAmount"]), 2), row
+print(row["orderId"])
+PY
+)
+call GET "/staff/orders?date=${TEST_DATE}&page=2&size=1" 200
+python3 - "$RESP_FILE" "$QUEUE_ONE_ID" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert len(data) == 1, data
+assert data[0]["orderId"] != int(sys.argv[2]), data
+PY
+call GET "/staff/orders?date=${TEST_DATE}&page=0" 400
+call GET "/staff/orders?date=${TEST_DATE}&size=0" 400
+call GET "/staff/orders?date=${TEST_DATE}&size=201" 400
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 400 and data["message"], data
+PY
+
 echo "[Staff] PASS"

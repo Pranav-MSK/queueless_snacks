@@ -38,10 +38,12 @@ public class StaffOrderResource {
 
     @GetMapping
     public ResponseEntity<List<StaffOrderSummary>> queue(@RequestParam(required = false) String date,
+                                                         @RequestParam(required = false) String page,
+                                                         @RequestParam(required = false) String size,
                                                          HttpServletRequest httpRequest) throws SQLException {
         HttpSession session = httpRequest.getSession(false);
         sessionAuthHelper.requireRole(session, Role.STAFF, Role.ADMIN);
-        return ResponseEntity.ok(orderService.staffQueue(date));
+        return ResponseEntity.ok(orderService.staffQueue(date, page, size));
     }
 
     @PutMapping("/{orderId}/status")

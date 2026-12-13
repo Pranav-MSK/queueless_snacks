@@ -128,17 +128,20 @@ public class OrderDao {
         }
     }
 
-    public List<Order> findByUserId(int userId) throws SQLException {
+    public List<Order> findByUserId(int userId, int limit, long offset) throws SQLException {
         String sql = """
                 SELECT order_id, user_id, slot_id, order_type, order_date, total_amount, order_status
                 FROM orders
                 WHERE user_id = ?
                 ORDER BY order_date DESC, order_id DESC
+                LIMIT ? OFFSET ?
                 """;
         List<Order> orders = new ArrayList<>();
         try (Connection conn = dbConnectionUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, userId);
+            ps.setInt(2, limit);
+            ps.setLong(3, offset);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     orders.add(mapRow(rs));
@@ -175,20 +178,29 @@ public class OrderDao {
      * The query returns one row per food line, so the rows are grouped back
      * into one queue row per order. Staff need no second call per order.
      */
-    public List<StaffOrderSummary> findStaffQueue(LocalDate date) throws SQLException {
+    public List<StaffOrderSummary> findStaffQueue(LocalDate date, int limit, long offset) throws SQLException {
+        // The page holds order ids, so a page never cuts an order in half: the
+        // food lines of the last order on the page stay with it.
         String sql = """
                 SELECT o.order_id, o.user_id, u.name AS student_name, o.slot_id,
                        s.slot_date, s.start_time, s.end_time,
                        o.order_type, o.total_amount, o.order_status,
                        p.payment_method, p.payment_status,
                        i.food_id, i.food_name_snapshot, i.quantity, i.unit_price, i.subtotal
-                FROM orders o
+                FROM (
+                    SELECT o2.order_id, s2.start_time
+                    FROM orders o2
+                    JOIN pickup_slots s2 ON s2.slot_id = o2.slot_id
+                    WHERE s2.slot_date = ?
+                    ORDER BY s2.start_time ASC, o2.order_id ASC
+                    LIMIT ? OFFSET ?
+                ) page
+                JOIN orders o ON o.order_id = page.order_id
                 JOIN pickup_slots s ON s.slot_id = o.slot_id
                 JOIN users u ON u.user_id = o.user_id
                 LEFT JOIN payments p ON p.order_id = o.order_id
                 LEFT JOIN order_items i ON i.order_id = o.order_id
-                WHERE s.slot_date = ?
-                ORDER BY s.start_time ASC, o.order_id ASC, i.order_item_id ASC
+                ORDER BY page.start_time ASC, o.order_id ASC, i.order_item_id ASC
                 """;
         List<StaffOrderSummary> queue = new ArrayList<>();
         StaffOrderSummary current = null;
@@ -196,6 +208,8 @@ public class OrderDao {
         try (Connection conn = dbConnectionUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setDate(1, Date.valueOf(date));
+            ps.setInt(2, limit);
+            ps.setLong(3, offset);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     int orderId = rs.getInt("order_id");

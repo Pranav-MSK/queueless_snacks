@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.sql.SQLException;
@@ -48,9 +49,12 @@ public class OrderResource {
     }
 
     @GetMapping("/my")
-    public ResponseEntity<List<OrderDetailResponse>> myOrders(HttpServletRequest httpRequest) throws SQLException {
+    public ResponseEntity<List<OrderDetailResponse>> myOrders(
+            @RequestParam(required = false) String page,
+            @RequestParam(required = false) String size,
+            HttpServletRequest httpRequest) throws SQLException {
         int userId = sessionAuthHelper.requireUserId(httpRequest.getSession(false));
-        return ResponseEntity.ok(orderService.listMyOrders(userId));
+        return ResponseEntity.ok(orderService.listMyOrders(userId, page, size));
     }
 
     @GetMapping("/{orderId}")

@@ -111,7 +111,7 @@ Logged in (any role):
 
 STUDENT only:
 - `POST /api/orders` — Place one order. Returns 201 with the full order view. A repeated `idempotencyKey` returns the same order with 200
-- `GET /api/orders/my` — Own order history, newest first
+- `GET /api/orders/my` — Own order history, newest first. `?page=` (from 1) and `?size=` (1 to 100) select a page. Default page 1, size 20
 - `GET /api/orders/{id}` — Own order details. STAFF and ADMIN may read any order
 - `PUT /api/orders/{id}/cancel` — Cancel an own `ACCEPTED` order
 
@@ -159,7 +159,7 @@ Order view (abbreviated):
 
 STAFF or ADMIN only. A STUDENT gets 403, and no login gets 401.
 
-- `GET /api/staff/orders?date=YYYY-MM-DD` — Queue for one pickup date, sorted by slot start time, then by order id. A missing `date` means today. A bad date gives 400. Cancelled orders stay in the list, so staff can see them
+- `GET /api/staff/orders?date=YYYY-MM-DD` — Queue for one pickup date, sorted by slot start time, then by order id. A missing `date` means today. A bad date gives 400. Cancelled orders stay in the list, so staff can see them. `?page=` (from 1) and `?size=` (1 to 200) select a page. Default page 1, size 50. A page holds whole orders, so the food lines of the last order stay with it
 - `PUT /api/staff/orders/{id}/status` — Move an order one step forward
 - `PUT /api/staff/orders/{id}/payment` — Mark a `PENDING` counter payment `PAID`
 
