@@ -64,7 +64,7 @@ public class PaymentDao {
         }
     }
 
-    public boolean markPaid(Connection conn, int orderId, String transactionRef) throws SQLException {
+    public boolean markPaid(Connection conn, int orderId, String transactionRef, Instant paidAt) throws SQLException {
         String sql = """
                 UPDATE payments
                 SET payment_status = 'PAID', transaction_ref = ?, payment_date = ?
@@ -72,7 +72,7 @@ public class PaymentDao {
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, transactionRef);
-            ps.setTimestamp(2, Timestamp.from(Instant.now()));
+            ps.setTimestamp(2, Timestamp.from(paidAt));
             ps.setInt(3, orderId);
             return ps.executeUpdate() == 1;
         }
