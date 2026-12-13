@@ -27,10 +27,13 @@ Executable API feature tests using `curl` and `python3` assertions against a run
 - `test_auth.sh` — Registration, validation, duplicate email, BCrypt login, session `/me`, logout, and seeded admin login
 - `test_menu.sh` — Public menu read APIs, the `?categoryId=` filter, ADMIN-only category and food writes, role checks (401/403), category deactivate/reactivate, and inactive-item filtering
 - `test_slots.sh` — Slot list for one date (32 slots, 08:00–16:00), full slots shown with `full: true`, past/too-soon slots omitted, login required, 400 on a missing or bad date, and the shared error body
+- `test_orders.sh` — Checkout rules (401/403, bad type, empty cart, bad quantity, unknown, unavailable and deactivated food), server-side total, item snapshots, order history and details, failed and successful online payment, cancellation and capacity release, staff/admin read, and the last-seat race
 
 `test_menu.sh` adds a test category and food item to the database on each run. It uses unique names, so repeated runs do not conflict. When the run ends, it deletes its own test rows from the database. Cleanup needs the `mariadb` client and database access. It uses `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASS` (defaults: `127.0.0.1`, `3306`, `smart_canteen`, `jdbcuser`, `jdbc_user`). If the client or the database is not available, the test prints a message and skips cleanup.
 
 `test_slots.sh` creates slots for today and for three days ahead. When the run ends, it deletes those slot rows. Slots that hold orders are kept. It uses the same `DB_*` variables as `test_menu.sh`, and skips the cleanup and the full-slot check if the `mariadb` client is missing.
+
+`test_orders.sh` registers two test students and orders for a date five days ahead. When the run ends, it deletes their orders (items, payments and history cascade), its extra food item, the unused slots for that date, and the two students. It uses the same `DB_*` variables. The race test needs the `mariadb` client and database access. Without them, it prints a message and skips that check.
 
 ## Unit tests
 

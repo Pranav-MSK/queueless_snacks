@@ -107,6 +107,50 @@ Logged in (any role):
   }
   ```
 
+## Order APIs
+
+STUDENT only:
+- `POST /api/orders` — Place one order. Returns 201 with the full order view
+- `GET /api/orders/my` — Own order history, newest first
+- `GET /api/orders/{id}` — Own order details. STAFF and ADMIN may read any order
+- `PUT /api/orders/{id}/cancel` — Cancel an own `ACCEPTED` order
+
+Checkout body:
+
+```json
+{
+  "orderType": "SCHEDULED",
+  "slotId": 412,
+  "paymentMethod": "ONLINE",
+  "simulatePaymentSuccess": true,
+  "items": [{ "foodId": 1, "quantity": 2 }, { "foodId": 3, "quantity": 1 }]
+}
+```
+
+Rules, all checked on the server:
+
+- The server reads each price from the database and sets the total. Prices in the request are ignored
+- `INSTANT` must use a pickup slot for today. `SCHEDULED` needs a slot that starts in at least 30 minutes. A past slot is refused
+- A food item must be active, available, and in an active category
+- Quantity is 1 to 20 per item, and one food id may appear only once
+- The slot place is reserved in the same transaction as the order, items, payment and first history row
+- A full slot gives 409 `Pickup slot is full` and no order
+- `COUNTER` starts with a `PENDING` payment. `ONLINE` with `simulatePaymentSuccess: true` starts `PAID` with a `SIM-...` reference
+- `ONLINE` without a successful simulation gives 402 and nothing is saved
+- Cancelling is allowed only while the order is `ACCEPTED`. It releases the slot place once and returns `CANCELLED`
+
+Order view (abbreviated):
+
+```json
+{
+  "order": { "orderId": 7, "userId": 4, "slotId": 412, "orderType": "SCHEDULED", "totalAmount": 120.00, "orderStatus": "ACCEPTED" },
+  "slot": { "slotId": 412, "slotDate": "2026-12-18", "startTime": "08:00", "endTime": "08:15", "maxCapacity": 20, "bookedCount": 1 },
+  "items": [{ "foodId": 1, "foodNameSnapshot": "Veg Sandwich", "quantity": 2, "unitPrice": 45.00, "subtotal": 90.00 }],
+  "payment": { "paymentMethod": "COUNTER", "paymentStatus": "PENDING", "amount": 120.00 },
+  "statusHistory": [{ "oldStatus": null, "newStatus": "ACCEPTED", "changedBy": 4 }]
+}
+```
+
 ## Error Format
 
 Every error uses one body:
