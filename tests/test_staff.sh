@@ -222,14 +222,18 @@ assert row["orderStatus"] == "READY_FOR_PICKUP" and row["paymentStatus"] == "PEN
 PY
 
 echo "[Staff] 11. Counter payment PENDING -> PAID, then COLLECTED, then no second change"
+call GET /auth/me 200 "" "$COOKIE_STAFF"
+STAFF_ID=$(json_value userId)
 call PUT "/staff/orders/${ORDER_ID}/payment" 200 '{"paymentStatus":"PAID"}'
-python3 - "$RESP_FILE" <<'PY'
+python3 - "$RESP_FILE" "$STAFF_ID" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 payment = data["payment"]
 assert payment["paymentStatus"] == "PAID", payment
 assert payment["paymentDate"], payment
 assert payment["transactionRef"] is None, payment
+assert payment["paidBy"] == int(sys.argv[2]), payment
+assert payment["refundedAt"] is None, payment
 PY
 call PUT "/staff/orders/${ORDER_ID}/payment" 409 '{"paymentStatus":"PAID"}'
 call PUT "/staff/orders/${ORDER_ID}/payment" 400 '{"paymentStatus":"REFUNDED"}'
@@ -274,6 +278,13 @@ python3 - "$RESP_FILE" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 assert "PENDING" in data["message"], data
+PY
+call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_STAFF"
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+payment = json.load(open(sys.argv[1]))["payment"]
+assert payment["paymentStatus"] == "PAID", payment
+assert payment["paidBy"] is None, payment
 PY
 call PUT "/staff/orders/${ONLINE_ORDER_ID}/status" 200 '{"status":"PREPARING"}'
 

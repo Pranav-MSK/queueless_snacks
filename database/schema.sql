@@ -111,6 +111,12 @@ CREATE TABLE IF NOT EXISTS payments (
     amount          DECIMAL(10, 2) NOT NULL CHECK (amount >= 0),
     transaction_ref VARCHAR(100) NULL,
     payment_date    TIMESTAMP NULL,
+    paid_by         INT NULL,
+    refunded_at     TIMESTAMP NULL,
+    CONSTRAINT fk_payment_taken_by
+        FOREIGN KEY (paid_by) REFERENCES users(user_id)
+        ON UPDATE CASCADE
+        ON DELETE SET NULL,
     CONSTRAINT fk_payment_order
         FOREIGN KEY (order_id) REFERENCES orders(order_id)
         ON UPDATE CASCADE
@@ -120,6 +126,15 @@ CREATE TABLE IF NOT EXISTS payments (
 -- Existing database without the refund state: run once
 -- ALTER TABLE payments MODIFY payment_status
 --   ENUM('PENDING', 'PAID', 'REFUNDED', 'FAILED') NOT NULL;
+
+-- Existing database without the cash trail: run once
+-- paid_by is the staff user who took the counter payment. refunded_at is when
+-- a paid payment went back.
+-- ALTER TABLE payments
+--   ADD COLUMN paid_by INT NULL,
+--   ADD COLUMN refunded_at TIMESTAMP NULL,
+--   ADD CONSTRAINT fk_payment_taken_by FOREIGN KEY (paid_by) REFERENCES users(user_id)
+--     ON UPDATE CASCADE ON DELETE SET NULL;
 
 -- 8. Order Status History
 CREATE TABLE IF NOT EXISTS order_status_history (

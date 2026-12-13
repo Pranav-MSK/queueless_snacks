@@ -225,7 +225,7 @@ public class OrderService {
                     throw ApiException.conflict("Only accepted orders can be cancelled");
                 }
                 orderDao.updateStatus(conn, orderId, OrderStatus.CANCELLED);
-                paymentDao.markRefunded(conn, orderId);
+                paymentDao.markRefunded(conn, orderId, Instant.now(clock));
                 pickupSlotDao.decrementBookedCount(conn, order.getSlotId());
                 orderStatusHistoryDao.create(conn,
                         buildHistory(orderId, OrderStatus.ACCEPTED, OrderStatus.CANCELLED, userId));
@@ -291,7 +291,8 @@ public class OrderService {
      * Marks a PENDING counter payment PAID. Online payments are already paid,
      * and a cancelled order must not take money.
      */
-    public OrderDetailResponse markCounterPaymentPaid(int orderId, String paymentStatus) throws SQLException {
+    public OrderDetailResponse markCounterPaymentPaid(int staffUserId, int orderId, String paymentStatus)
+            throws SQLException {
         if (paymentStatus == null || paymentStatus.trim().isEmpty()) {
             throw ApiException.badRequest("paymentStatus is required");
         }
@@ -306,7 +307,7 @@ public class OrderService {
                 if (order.getOrderStatus() == OrderStatus.CANCELLED) {
                     throw ApiException.conflict("A cancelled order cannot take a payment");
                 }
-                if (!paymentDao.markPaid(conn, orderId, null, Instant.now(clock))) {
+                if (!paymentDao.markPaid(conn, orderId, null, Instant.now(clock), staffUserId)) {
                     throw ApiException.conflict("Only a PENDING counter payment can be marked PAID");
                 }
                 conn.commit();

@@ -141,7 +141,7 @@ Rules, all checked on the server:
 - `ONLINE` without a successful simulation gives 402 and nothing is saved
 - `idempotencyKey` is optional and up to 64 characters. Make one value per checkout attempt and send the same value on a retry. The server stores one order per key and per student, so a double submit cannot place two orders. The unique index `uq_order_user_idem` enforces this, and a replay answers 200 with the first order
 - Cancelling is allowed only while the order is `ACCEPTED`. It releases the slot place once and returns `CANCELLED`
-- Cancelling an order whose payment is `PAID` marks that payment `REFUNDED` in the same transaction. A `PENDING` counter payment stays `PENDING`, because no money was taken
+- Cancelling an order whose payment is `PAID` marks that payment `REFUNDED` in the same transaction, and sets `refundedAt`. A `PENDING` counter payment stays `PENDING`, because no money was taken
 
 Order view (abbreviated):
 
@@ -171,6 +171,7 @@ Rules:
 - Each status step writes one history row with the old status, the new status and the staff user id. The row lock on the order stops two clicks from writing two rows
 - `COLLECTED` gives 409 while the payment is not `PAID`, so no food leaves the counter unpaid. The check runs under the same order row lock, so a payment change cannot slip in between. Take the payment first, then collect
 - Only `PENDING → PAID` is allowed for a payment. A paid or refunded payment gives 409, and a cancelled order gives 409. Only `PAID` is accepted in the body; any other value gives 400
+- A counter payment records `paidBy` (the staff user id) and `paymentDate`. An online payment has a null `paidBy`. Only a refund sets `refundedAt`, so a wrong cash entry can be traced to a person and a time
 - A queue row holds the order, the student name, the slot date and times, the payment method and status, and the food lines. One query builds the whole queue, so staff need no second call per order
 
 Queue row:

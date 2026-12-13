@@ -14,6 +14,8 @@ public class Payment {
     private BigDecimal amount;
     private String transactionRef;
     private Instant paymentDate;
+    private Integer paidBy;
+    private Instant refundedAt;
 
     public int getPaymentId() { return paymentId; }
     public void setPaymentId(int paymentId) { this.paymentId = paymentId; }
@@ -35,4 +37,12 @@ public class Payment {
 
     public Instant getPaymentDate() { return paymentDate; }
     public void setPaymentDate(Instant paymentDate) { this.paymentDate = paymentDate; }
+
+    /** Staff user who took the counter payment. Null for an online payment. */
+    public Integer getPaidBy() { return paidBy; }
+    public void setPaidBy(Integer paidBy) { this.paidBy = paidBy; }
+
+    /** When a paid payment went back. Null until a refund. */
+    public Instant getRefundedAt() { return refundedAt; }
+    public void setRefundedAt(Instant refundedAt) { this.refundedAt = refundedAt; }
 }

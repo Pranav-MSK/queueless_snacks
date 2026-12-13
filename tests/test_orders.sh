@@ -493,6 +493,8 @@ import json, sys
 data = json.load(open(sys.argv[1]))
 assert data["order"]["orderStatus"] == "CANCELLED", data["order"]
 assert data["payment"]["paymentStatus"] == "REFUNDED", data["payment"]
+assert data["payment"]["refundedAt"], data["payment"]
+assert data["payment"]["paidBy"] is None, data["payment"]
 PY
 call PUT "/orders/${ONLINE_ORDER_ID}/cancel" 409 "" "$COOKIE_A"
 call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_A"
@@ -500,6 +502,7 @@ python3 - "$RESP_FILE" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 assert data["payment"]["paymentStatus"] == "REFUNDED", data["payment"]
+assert data["payment"]["refundedAt"], data["payment"]
 PY
 
 echo "[Orders] 29. One student holds at most 2 places in one slot -> 409"
