@@ -10,6 +10,7 @@ public class CheckoutRequest {
     private Integer slotId;
     private String paymentMethod;
     private Boolean simulatePaymentSuccess;
+    private String idempotencyKey;
     private List<OrderItemRequest> items;
 
     public String getOrderType() { return orderType; }
@@ -23,6 +24,9 @@ public class CheckoutRequest {
 
     public Boolean getSimulatePaymentSuccess() { return simulatePaymentSuccess; }
     public void setSimulatePaymentSuccess(Boolean simulatePaymentSuccess) { this.simulatePaymentSuccess = simulatePaymentSuccess; }
+
+    public String getIdempotencyKey() { return idempotencyKey; }
+    public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
 
     public List<OrderItemRequest> getItems() { return items; }
     public void setItems(List<OrderItemRequest> items) { this.items = items; }

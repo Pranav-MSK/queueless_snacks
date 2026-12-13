@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS orders (
     total_amount DECIMAL(10, 2) NOT NULL CHECK (total_amount >= 0),
     order_status ENUM('ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'COLLECTED', 'CANCELLED')
                  NOT NULL DEFAULT 'ACCEPTED',
+    idempotency_key VARCHAR(64) NULL,
+    CONSTRAINT uq_order_user_idem UNIQUE (user_id, idempotency_key),
     CONSTRAINT fk_order_user
         FOREIGN KEY (user_id) REFERENCES users(user_id)
         ON UPDATE CASCADE
@@ -76,6 +78,10 @@ CREATE TABLE IF NOT EXISTS orders (
         ON UPDATE CASCADE
         ON DELETE RESTRICT
 ) ENGINE=InnoDB;
+
+-- Existing database without the idempotency key: run once
+-- ALTER TABLE orders ADD COLUMN idempotency_key VARCHAR(64) NULL,
+--   ADD CONSTRAINT uq_order_user_idem UNIQUE (user_id, idempotency_key);
 
 -- 6. Order Items (with food name & price snapshots)
 CREATE TABLE IF NOT EXISTS order_items (

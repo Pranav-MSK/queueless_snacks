@@ -41,8 +41,10 @@ public class OrderResource {
         HttpSession session = httpRequest.getSession(false);
         int userId = sessionAuthHelper.requireUserId(session);
         sessionAuthHelper.requireRole(session, Role.STUDENT);
-        OrderDetailResponse created = orderService.placeOrder(userId, request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+        OrderService.Placed placed = orderService.placeOrder(userId, request);
+        // A repeated idempotency key returns the order that already exists.
+        HttpStatus status = placed.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).body(placed.order());
     }
 
     @GetMapping("/my")

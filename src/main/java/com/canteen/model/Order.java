@@ -14,6 +14,7 @@ public class Order {
     private Instant orderDate;
     private BigDecimal totalAmount;
     private OrderStatus orderStatus;
+    private String idempotencyKey;
 
     public int getOrderId() { return orderId; }
     public void setOrderId(int orderId) { this.orderId = orderId; }
@@ -35,4 +36,7 @@ public class Order {
 
     public OrderStatus getOrderStatus() { return orderStatus; }
     public void setOrderStatus(OrderStatus orderStatus) { this.orderStatus = orderStatus; }
+
+    public String getIdempotencyKey() { return idempotencyKey; }
+    public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
 }
