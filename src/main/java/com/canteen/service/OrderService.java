@@ -1,0 +1,313 @@
+package com.canteen.service;
+
+import com.canteen.dao.OrderDao;
+import com.canteen.dao.OrderItemDao;
+import com.canteen.dao.OrderStatusHistoryDao;
+import com.canteen.dao.PaymentDao;
+import com.canteen.dao.PickupSlotDao;
+import com.canteen.dto.CheckoutRequest;
+import com.canteen.dto.OrderDetailResponse;
+import com.canteen.dto.OrderItemRequest;
+import com.canteen.model.FoodItem;
+import com.canteen.model.Order;
+import com.canteen.model.OrderItem;
+import com.canteen.model.OrderStatus;
+import com.canteen.model.OrderStatusHistory;
+import com.canteen.model.OrderType;
+import com.canteen.model.Payment;
+import com.canteen.model.PaymentMethod;
+import com.canteen.model.PaymentStatus;
+import com.canteen.model.PickupSlot;
+import com.canteen.model.Role;
+import com.canteen.util.ApiException;
+import com.canteen.util.DbConnectionUtil;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Checkout and order rules.
+ *
+ * A placed order and its slot reservation commit together or not at all.
+ * Prices come from the database, never from the request.
+ */
+@Service
+public class OrderService {
+
+    public static final int MAX_QUANTITY = 20;
+
+    private final OrderDao orderDao;
+    private final OrderItemDao orderItemDao;
+    private final PaymentDao paymentDao;
+    private final OrderStatusHistoryDao orderStatusHistoryDao;
+    private final PickupSlotDao pickupSlotDao;
+    private final MenuService menuService;
+    private final DbConnectionUtil dbConnectionUtil;
+    private final Clock clock;
+
+    public OrderService(OrderDao orderDao,
+                        OrderItemDao orderItemDao,
+                        PaymentDao paymentDao,
+                        OrderStatusHistoryDao orderStatusHistoryDao,
+                        PickupSlotDao pickupSlotDao,
+                        MenuService menuService,
+                        DbConnectionUtil dbConnectionUtil,
+                        Clock clock) {
+        this.orderDao = orderDao;
+        this.orderItemDao = orderItemDao;
+        this.paymentDao = paymentDao;
+        this.orderStatusHistoryDao = orderStatusHistoryDao;
+        this.pickupSlotDao = pickupSlotDao;
+        this.menuService = menuService;
+        this.dbConnectionUtil = dbConnectionUtil;
+        this.clock = clock;
+    }
+
+    /**
+     * Places one order for a student. Capacity is reserved inside the same
+     * transaction as the order, items, payment and first history row.
+     */
+    public OrderDetailResponse placeOrder(int userId, CheckoutRequest request) throws SQLException {
+        if (request == null) {
+            throw ApiException.badRequest("Checkout payload is required");
+        }
+        OrderType orderType = parseOrderType(request.getOrderType());
+        PaymentMethod paymentMethod = parsePaymentMethod(request.getPaymentMethod());
+        PickupSlot slot = loadSlot(request.getSlotId());
+        checkSlotTime(orderType, slot);
+        List<OrderItem> items = buildItems(request.getItems());
+        BigDecimal total = totalOf(items);
+
+        if (paymentMethod == PaymentMethod.ONLINE && !Boolean.TRUE.equals(request.getSimulatePaymentSuccess())) {
+            throw ApiException.paymentRequired("Payment failed. No order was placed.");
+        }
+
+        Order order = new Order();
+        order.setUserId(userId);
+        order.setSlotId(slot.getSlotId());
+        order.setOrderType(orderType);
+        order.setTotalAmount(total);
+        order.setOrderStatus(OrderStatus.ACCEPTED);
+
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                if (!pickupSlotDao.incrementBookedCount(conn, slot.getSlotId())) {
+                    throw ApiException.conflict("Pickup slot is full");
+                }
+                orderDao.create(conn, order);
+                for (OrderItem item : items) {
+                    item.setOrderId(order.getOrderId());
+                }
+                orderItemDao.createBatch(conn, items);
+                paymentDao.create(conn, buildPayment(order, paymentMethod));
+                orderStatusHistoryDao.create(conn, buildHistory(order.getOrderId(), null, OrderStatus.ACCEPTED, userId));
+                conn.commit();
+            } catch (RuntimeException | SQLException ex) {
+                conn.rollback();
+                throw ex;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        }
+        return buildDetail(order.getOrderId());
+    }
+
+    public List<OrderDetailResponse> listMyOrders(int userId) throws SQLException {
+        List<OrderDetailResponse> result = new ArrayList<>();
+        for (Order order : orderDao.findByUserId(userId)) {
+            result.add(assemble(order));
+        }
+        return result;
+    }
+
+    /**
+     * Reads one order. The owner sees it, and so do STAFF and ADMIN.
+     */
+    public OrderDetailResponse getOrderDetail(int requesterId, Role requesterRole, int orderId) throws SQLException {
+        Order order = orderDao.findById(orderId)
+                .orElseThrow(() -> ApiException.notFound("Order not found"));
+        if (order.getUserId() != requesterId && requesterRole != Role.STAFF && requesterRole != Role.ADMIN) {
+            throw ApiException.forbidden("You can only view your own orders");
+        }
+        return assemble(order);
+    }
+
+    /**
+     * Cancels an ACCEPTED order. The row lock stops two cancellations from
+     * releasing the same place twice.
+     */
+    public OrderDetailResponse cancelOrder(int userId, int orderId) throws SQLException {
+        try (Connection conn = dbConnectionUtil.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                Order order = orderDao.findByIdForUpdate(conn, orderId)
+                        .orElseThrow(() -> ApiException.notFound("Order not found"));
+                if (order.getUserId() != userId) {
+                    throw ApiException.forbidden("You can only cancel your own orders");
+                }
+                if (order.getOrderStatus() != OrderStatus.ACCEPTED) {
+                    throw ApiException.conflict("Only accepted orders can be cancelled");
+                }
+                orderDao.updateStatus(conn, orderId, OrderStatus.CANCELLED);
+                pickupSlotDao.decrementBookedCount(conn, order.getSlotId());
+                orderStatusHistoryDao.create(conn,
+                        buildHistory(orderId, OrderStatus.ACCEPTED, OrderStatus.CANCELLED, userId));
+                conn.commit();
+            } catch (RuntimeException | SQLException ex) {
+                conn.rollback();
+                throw ex;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        }
+        return buildDetail(orderId);
+    }
+
+    private OrderDetailResponse buildDetail(int orderId) throws SQLException {
+        Order order = orderDao.findById(orderId)
+                .orElseThrow(() -> ApiException.notFound("Order not found"));
+        return assemble(order);
+    }
+
+    private OrderDetailResponse assemble(Order order) throws SQLException {
+        OrderDetailResponse response = new OrderDetailResponse();
+        response.setOrder(order);
+        response.setSlot(pickupSlotDao.findById(order.getSlotId()).orElse(null));
+        response.setItems(orderItemDao.findByOrderId(order.getOrderId()));
+        response.setPayment(paymentDao.findByOrderId(order.getOrderId()).orElse(null));
+        response.setStatusHistory(orderStatusHistoryDao.findByOrderId(order.getOrderId()));
+        return response;
+    }
+
+    private Payment buildPayment(Order order, PaymentMethod method) {
+        Payment payment = new Payment();
+        payment.setOrderId(order.getOrderId());
+        payment.setPaymentMethod(method);
+        payment.setAmount(order.getTotalAmount());
+        if (method == PaymentMethod.ONLINE) {
+            payment.setPaymentStatus(PaymentStatus.PAID);
+            payment.setTransactionRef("SIM-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase(Locale.ROOT));
+            payment.setPaymentDate(Instant.now(clock));
+        } else {
+            payment.setPaymentStatus(PaymentStatus.PENDING);
+            payment.setTransactionRef(null);
+            payment.setPaymentDate(null);
+        }
+        return payment;
+    }
+
+    private OrderStatusHistory buildHistory(int orderId, OrderStatus oldStatus, OrderStatus newStatus, int changedBy) {
+        OrderStatusHistory history = new OrderStatusHistory();
+        history.setOrderId(orderId);
+        history.setOldStatus(oldStatus == null ? null : oldStatus.name());
+        history.setNewStatus(newStatus.name());
+        history.setChangedBy(changedBy);
+        return history;
+    }
+
+    private PickupSlot loadSlot(Integer slotId) throws SQLException {
+        if (slotId == null || slotId <= 0) {
+            throw ApiException.badRequest("Valid slotId is required");
+        }
+        return pickupSlotDao.findById(slotId)
+                .orElseThrow(() -> ApiException.notFound("Pickup slot not found"));
+    }
+
+    /**
+     * Instant orders use today's slot and may start now. Scheduled orders need
+     * at least 30 minutes of notice. Both must not be in the past.
+     */
+    private void checkSlotTime(OrderType orderType, PickupSlot slot) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime start = LocalDateTime.of(slot.getSlotDate(), slot.getStartTime());
+        if (start.isBefore(now)) {
+            throw ApiException.badRequest("Pickup slot is in the past");
+        }
+        if (orderType == OrderType.INSTANT) {
+            if (!slot.getSlotDate().equals(now.toLocalDate())) {
+                throw ApiException.badRequest("Instant orders must use today's pickup slot");
+            }
+            return;
+        }
+        if (start.isBefore(now.plus(SlotService.MIN_NOTICE))) {
+            throw ApiException.badRequest("Scheduled orders need at least 30 minutes notice");
+        }
+    }
+
+    private List<OrderItem> buildItems(List<OrderItemRequest> requests) throws SQLException {
+        if (requests == null || requests.isEmpty()) {
+            throw ApiException.badRequest("Cart must contain at least one item");
+        }
+        Set<Integer> seen = new HashSet<>();
+        List<OrderItem> items = new ArrayList<>();
+        for (OrderItemRequest request : requests) {
+            if (request == null || request.getFoodId() == null || request.getFoodId() <= 0) {
+                throw ApiException.badRequest("Valid foodId is required for every item");
+            }
+            int foodId = request.getFoodId();
+            if (!seen.add(foodId)) {
+                throw ApiException.badRequest("Duplicate food item in cart: " + foodId);
+            }
+            Integer quantity = request.getQuantity();
+            if (quantity == null || quantity < 1 || quantity > MAX_QUANTITY) {
+                throw ApiException.badRequest("Quantity must be between 1 and " + MAX_QUANTITY);
+            }
+            FoodItem food = menuService.getFood(foodId);
+            if (!food.isActive() || !food.isAvailability() || !menuService.isCategoryActive(food.getCategoryId())) {
+                throw ApiException.conflict("Food item is not available: " + food.getFoodName());
+            }
+            BigDecimal unitPrice = food.getPrice().setScale(2, RoundingMode.HALF_UP);
+            OrderItem item = new OrderItem();
+            item.setFoodId(foodId);
+            item.setFoodNameSnapshot(food.getFoodName());
+            item.setQuantity(quantity);
+            item.setUnitPrice(unitPrice);
+            item.setSubtotal(unitPrice.multiply(BigDecimal.valueOf(quantity)).setScale(2, RoundingMode.HALF_UP));
+            items.add(item);
+        }
+        return items;
+    }
+
+    private BigDecimal totalOf(List<OrderItem> items) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (OrderItem item : items) {
+            total = total.add(item.getSubtotal());
+        }
+        return total.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private OrderType parseOrderType(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            throw ApiException.badRequest("Order type is required");
+        }
+        try {
+            return OrderType.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("Order type must be INSTANT or SCHEDULED");
+        }
+    }
+
+    private PaymentMethod parsePaymentMethod(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            throw ApiException.badRequest("Payment method is required");
+        }
+        try {
+            return PaymentMethod.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("Payment method must be ONLINE or COUNTER");
+        }
+    }
+}

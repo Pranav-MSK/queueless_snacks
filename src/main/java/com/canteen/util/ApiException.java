@@ -37,4 +37,8 @@ public class ApiException extends RuntimeException {
     public static ApiException conflict(String message) {
         return new ApiException(HttpStatus.CONFLICT, message);
     }
+
+    public static ApiException paymentRequired(String message) {
+        return new ApiException(HttpStatus.PAYMENT_REQUIRED, message);
+    }
 }

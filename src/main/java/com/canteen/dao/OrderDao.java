@@ -66,6 +66,25 @@ public class OrderDao {
         }
     }
 
+    /**
+     * Reads one order and locks the row until the transaction ends.
+     * Cancellation uses this lock to release slot capacity exactly once.
+     */
+    public Optional<Order> findByIdForUpdate(Connection conn, int orderId) throws SQLException {
+        String sql = """
+                SELECT order_id, user_id, slot_id, order_type, order_date, total_amount, order_status
+                FROM orders
+                WHERE order_id = ?
+                FOR UPDATE
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, orderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+            }
+        }
+    }
+
     public List<Order> findByUserId(int userId) throws SQLException {
         String sql = """
                 SELECT order_id, user_id, slot_id, order_type, order_date, total_amount, order_status
