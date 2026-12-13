@@ -372,4 +372,44 @@ echo "[Orders] 21. Staff and admin may read an order -> 200"
 call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_STAFF"
 call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_ADMIN"
 
+echo "[Orders] 22. The same checkout key twice places one order -> 201 then 200"
+IDEM_KEY="idem-${RUN_ID}-repeat"
+IDEM_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"idempotencyKey\":\"${IDEM_KEY}\",\"items\":${ITEMS_JSON}}"
+call POST /orders 201 "$IDEM_BODY" "$COOKIE_A"
+IDEM_ORDER_ID=$(json_value order.orderId)
+call GET /orders/my 200 "" "$COOKIE_A"
+ORDER_COUNT_AFTER_IDEM=$(my_order_count)
+refresh_slots
+BOOKED_AFTER_IDEM=$(booked_count "$FIRST_SLOT_ID")
+call POST /orders 200 "$IDEM_BODY" "$COOKIE_A"
+test "$(json_value order.orderId)" = "$IDEM_ORDER_ID"
+call GET /orders/my 200 "" "$COOKIE_A"
+test "$(my_order_count)" = "$ORDER_COUNT_AFTER_IDEM"
+refresh_slots
+test "$(booked_count "$FIRST_SLOT_ID")" = "$BOOKED_AFTER_IDEM"
+LONG_KEY=$(printf 'k%.0s' $(seq 1 65))
+call POST /orders 400 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"idempotencyKey\":\"${LONG_KEY}\",\"items\":${ITEMS_JSON}}" "$COOKIE_A"
+
+if have_db; then
+    echo "[Orders] 23. Two checkouts with one key at the same time place one order"
+    RACE_KEY="idem-${RUN_ID}-race"
+    RACE_IDEM_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"idempotencyKey\":\"${RACE_KEY}\",\"items\":${ITEMS_JSON}}"
+    ORDERS_BEFORE=$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${FIRST_SLOT_ID};")
+    BOOKED_BEFORE_RACE=$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${FIRST_SLOT_ID};")
+    curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+        -b "$COOKIE_A" -d "$RACE_IDEM_BODY" "${API}/orders" > "$CODE_A_FILE" &
+    RACE_A=$!
+    curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+        -b "$COOKIE_A" -d "$RACE_IDEM_BODY" "${API}/orders" > "$CODE_B_FILE" &
+    RACE_B=$!
+    wait "$RACE_A" "$RACE_B"
+    echo "[Orders] idempotent race results: $(cat "$CODE_A_FILE") $(cat "$CODE_B_FILE")"
+    test "$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${FIRST_SLOT_ID};")" = "$((ORDERS_BEFORE + 1))"
+    test "$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${FIRST_SLOT_ID};")" = "$((BOOKED_BEFORE_RACE + 1))"
+    test "$(db "SELECT COUNT(*) FROM orders WHERE idempotency_key = '${RACE_KEY}';")" = "1"
+    test "$(db "SELECT COUNT(*) FROM pickup_slots WHERE booked_count > max_capacity;")" = "0"
+else
+    echo "[Orders] Skipped idempotent race: mariadb client not found"
+fi
+
 echo "[Orders] PASS"
