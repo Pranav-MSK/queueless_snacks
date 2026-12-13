@@ -32,6 +32,10 @@ Executable API feature tests using `curl` and `python3` assertions against a run
 
 `test_slots.sh` creates slots for today and for three days ahead. When the run ends, it deletes those slot rows. Slots that hold orders are kept. It uses the same `DB_*` variables as `test_menu.sh`, and skips the cleanup and the full-slot check if the `mariadb` client is missing.
 
+## Unit tests
+
+`mvn test` runs the unit tests in `src/test/java`. `SlotServiceNoticeTest` replaces the Clock bean with a fixed time, so it checks the 30-minute notice rule exactly: a slot 15 minutes away is left out, and a slot exactly 30 minutes away is kept.
+
 ## Clean up old menu test data
 
 Earlier runs of `test_menu.sh` left deactivated test categories and food items in the database. Remove them with:
