@@ -181,6 +181,9 @@ Status body: `{ "status": "PREPARING" }`. Payment body: `{ "paymentStatus": "PAI
 Rules:
 
 - The only status steps are `ACCEPTED → PREPARING → READY_FOR_PICKUP → COLLECTED`. Any other step gives 409, including a repeat of the current status, a jump, and a change on a `CANCELLED` order
+- `NO_SHOW` closes an order the student did not collect. The order must be `ACCEPTED`, `PREPARING` or `READY_FOR_PICKUP`, and the pickup slot must have ended. A try before the slot ends gives 409, so a missed pickup cannot be marked early. A closed or cancelled order gives 409
+- A no-show keeps the slot place, so `booked_count` does not change. No money moves: a `PENDING` counter payment stays `PENDING`, and a `PAID` payment stays `PAID`. Refund a paid no-show by hand if your canteen policy needs it
+- Each no-show writes one history row, for example `READY_FOR_PICKUP → NO_SHOW`, with the staff user id
 - Each status step writes one history row with the old status, the new status and the staff user id. The row lock on the order stops two clicks from writing two rows
 - `COLLECTED` gives 409 while the payment is not `PAID`, so no food leaves the counter unpaid. The check runs under the same order row lock, so a payment change cannot slip in between. Take the payment first, then collect
 - Only `PENDING → PAID` is allowed for a payment. A paid or refunded payment gives 409, and a cancelled order gives 409. Only `PAID` is accepted in the body; any other value gives 400
