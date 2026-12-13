@@ -535,4 +535,30 @@ else
     echo "[Orders] Skipped slot count check: mariadb client not found"
 fi
 
+echo "[Orders] 31. Order history pages with page and size"
+call GET "/orders/my?page=1&size=1" 200 "" "$COOKIE_A"
+PAGE_ONE_ID=$(python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert len(data) == 1, data
+print(data[0]["order"]["orderId"])
+PY
+)
+call GET "/orders/my?page=2&size=1" 200 "" "$COOKIE_A"
+python3 - "$RESP_FILE" "$PAGE_ONE_ID" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert len(data) == 1, data
+assert data[0]["order"]["orderId"] != int(sys.argv[2]), data
+PY
+call GET "/orders/my?page=0" 400 "" "$COOKIE_A"
+call GET "/orders/my?page=abc" 400 "" "$COOKIE_A"
+call GET "/orders/my?size=0" 400 "" "$COOKIE_A"
+call GET "/orders/my?size=101" 400 "" "$COOKIE_A"
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 400 and data["message"], data
+PY
+
 echo "[Orders] PASS"
