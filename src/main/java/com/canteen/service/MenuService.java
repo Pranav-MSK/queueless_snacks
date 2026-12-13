@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
-import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.List;
 
 /**
@@ -29,7 +28,11 @@ public class MenuService {
     }
 
     public List<Category> listCategories() throws SQLException {
-        return categoryDao.findAll();
+        return categoryDao.findAll(false);
+    }
+
+    public boolean isCategoryActive(int categoryId) throws SQLException {
+        return categoryDao.findById(categoryId).map(Category::isActive).orElse(false);
     }
 
     public List<FoodItem> listFoods(Integer categoryId, boolean includeInactive) throws SQLException {
@@ -52,6 +55,7 @@ public class MenuService {
         Category category = new Category();
         category.setCategoryName(name);
         category.setDescription(trimOrNull(req.getDescription()));
+        category.setActive(true);
         return categoryDao.create(category);
     }
 
@@ -68,20 +72,29 @@ public class MenuService {
         return existing;
     }
 
-    public void deleteCategory(int categoryId) throws SQLException {
-        categoryDao.findById(categoryId)
+    public Category deactivateCategory(int categoryId) throws SQLException {
+        Category existing = categoryDao.findById(categoryId)
                 .orElseThrow(() -> ApiException.notFound("Category not found"));
-        try {
-            categoryDao.deleteById(categoryId);
-        } catch (SQLIntegrityConstraintViolationException ex) {
-            throw ApiException.conflict("Cannot delete category that still has food items");
+        if (existing.isActive()) {
+            categoryDao.setActive(categoryId, false);
         }
+        existing.setActive(false);
+        return existing;
+    }
+
+    public Category activateCategory(int categoryId) throws SQLException {
+        Category existing = categoryDao.findById(categoryId)
+                .orElseThrow(() -> ApiException.notFound("Category not found"));
+        if (!existing.isActive()) {
+            categoryDao.setActive(categoryId, true);
+        }
+        existing.setActive(true);
+        return existing;
     }
 
     public FoodItem createFood(FoodItemRequest req) throws SQLException {
         validateFoodRequest(req);
-        categoryDao.findById(req.getCategoryId())
-                .orElseThrow(() -> ApiException.notFound("Category not found"));
+        requireActiveCategory(req.getCategoryId());
 
         FoodItem item = new FoodItem();
         item.setCategoryId(req.getCategoryId());
@@ -98,8 +111,7 @@ public class MenuService {
         FoodItem existing = foodItemDao.findById(foodId)
                 .orElseThrow(() -> ApiException.notFound("Food item not found"));
         validateFoodRequest(req);
-        categoryDao.findById(req.getCategoryId())
-                .orElseThrow(() -> ApiException.notFound("Category not found"));
+        requireActiveCategory(req.getCategoryId());
 
         existing.setCategoryId(req.getCategoryId());
         existing.setFoodName(req.getFoodName().trim());
@@ -129,6 +141,14 @@ public class MenuService {
         getFood(foodId);
         foodItemDao.deactivate(foodId);
         return getFood(foodId);
+    }
+
+    private void requireActiveCategory(int categoryId) throws SQLException {
+        Category category = categoryDao.findById(categoryId)
+                .orElseThrow(() -> ApiException.notFound("Category not found"));
+        if (!category.isActive()) {
+            throw ApiException.conflict("Category is deactivated");
+        }
     }
 
     private String validateCategoryName(CategoryRequest req) {

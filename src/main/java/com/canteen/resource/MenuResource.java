@@ -41,7 +41,7 @@ public class MenuResource {
     @GetMapping("/foods/{foodId}")
     public ResponseEntity<FoodItem> getFood(@PathVariable int foodId) throws SQLException {
         FoodItem item = menuService.getFood(foodId);
-        if (!item.isActive()) {
+        if (!item.isActive() || !menuService.isCategoryActive(item.getCategoryId())) {
             throw ApiException.notFound("Food item not found");
         }
         return ResponseEntity.ok(item);

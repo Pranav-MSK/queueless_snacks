@@ -22,8 +22,12 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS categories (
     category_id   INT AUTO_INCREMENT PRIMARY KEY,
     category_name VARCHAR(80) NOT NULL UNIQUE,
-    description   VARCHAR(255) NULL
+    description   VARCHAR(255) NULL,
+    is_active     BOOLEAN NOT NULL DEFAULT TRUE
 ) ENGINE=InnoDB;
+
+-- Existing database without the is_active column: run once
+-- ALTER TABLE categories ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- 3. Food Items
 CREATE TABLE IF NOT EXISTS food_items (

@@ -2,7 +2,6 @@ package com.canteen.resource;
 
 import com.canteen.dto.CategoryRequest;
 import com.canteen.dto.FoodItemRequest;
-import com.canteen.dto.MessageResponse;
 import com.canteen.model.Category;
 import com.canteen.model.FoodItem;
 import com.canteen.model.Role;
@@ -55,11 +54,17 @@ public class AdminMenuResource {
     }
 
     @DeleteMapping("/categories/{categoryId}")
-    public ResponseEntity<MessageResponse> deleteCategory(@PathVariable int categoryId,
-                                                          HttpServletRequest httpRequest) throws SQLException {
+    public ResponseEntity<Category> deleteCategory(@PathVariable int categoryId,
+                                                   HttpServletRequest httpRequest) throws SQLException {
         requireAdmin(httpRequest);
-        menuService.deleteCategory(categoryId);
-        return ResponseEntity.ok(new MessageResponse("Category deleted"));
+        return ResponseEntity.ok(menuService.deactivateCategory(categoryId));
+    }
+
+    @PatchMapping("/categories/{categoryId}/activate")
+    public ResponseEntity<Category> activateCategory(@PathVariable int categoryId,
+                                                     HttpServletRequest httpRequest) throws SQLException {
+        requireAdmin(httpRequest);
+        return ResponseEntity.ok(menuService.activateCategory(categoryId));
     }
 
     @PostMapping("/foods")

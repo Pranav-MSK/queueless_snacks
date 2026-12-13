@@ -31,7 +31,8 @@ public class FoodItemDao {
                        f.price, f.availability, f.is_active, f.image_path
                 FROM food_items f
                 JOIN categories c ON c.category_id = f.category_id
-                """ + (includeInactive ? "" : "WHERE f.is_active = TRUE ") + """
+                WHERE c.is_active = TRUE
+                """ + (includeInactive ? "" : "AND f.is_active = TRUE ") + """
                 ORDER BY c.category_name, f.food_name
                 """;
         List<FoodItem> list = new ArrayList<>();
@@ -51,7 +52,7 @@ public class FoodItemDao {
                        f.price, f.availability, f.is_active, f.image_path
                 FROM food_items f
                 JOIN categories c ON c.category_id = f.category_id
-                WHERE f.category_id = ?
+                WHERE f.category_id = ? AND c.is_active = TRUE
                 """ + (includeInactive ? "" : "AND f.is_active = TRUE ") + """
                 ORDER BY f.food_name
                 """;

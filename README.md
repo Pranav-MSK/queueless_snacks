@@ -21,6 +21,10 @@ A Java web application for campus canteen pre-orders built with **Spring Boot (e
    ```bash
    mariadb -h 127.0.0.1 -u jdbcuser -pjdbc_user smart_canteen < database/schema.sql
    ```
+   If your database was created before `categories.is_active` existed, run once:
+   ```sql
+   ALTER TABLE categories ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE;
+   ```
 3. Optional environment overrides (defaults are in `src/main/resources/application.properties`):
    - `DB_URL` (default `jdbc:mariadb://127.0.0.1:3306/smart_canteen`)
    - `DB_USER` (default `jdbcuser`)
@@ -69,15 +73,16 @@ Seeded demo accounts (created automatically on startup if missing):
 ## Menu APIs
 
 Public (no login):
-- `GET /api/categories` — List categories
-- `GET /api/foods` — List active food items; optional `?categoryId=`
-- `GET /api/foods/{id}` — Food details; returns 404 for a deactivated item
+- `GET /api/categories` — List active categories
+- `GET /api/foods` — List active food items in active categories; optional `?categoryId=`
+- `GET /api/foods/{id}` — Food details; returns 404 for a deactivated item or a deactivated category
 
 ADMIN only:
 - `POST /api/admin/categories` — Create a category
 - `PUT /api/admin/categories/{id}` — Edit a category
-- `DELETE /api/admin/categories/{id}` — Delete an empty category; returns 409 when food items use it
-- `POST /api/admin/foods` — Create a food item
+- `DELETE /api/admin/categories/{id}` — Deactivate a category (200, idempotent). Its food items stay in the database but are hidden from public APIs
+- `PATCH /api/admin/categories/{id}/activate` — Reactivate a category
+- `POST /api/admin/foods` — Create a food item (409 if the category is deactivated)
 - `PUT /api/admin/foods/{id}` — Edit a food item
 - `PATCH /api/admin/foods/{id}/availability?available=true|false` — Set availability
 - `PATCH /api/admin/foods/{id}/deactivate` — Deactivate a food item
