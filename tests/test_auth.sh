@@ -121,9 +121,10 @@ code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -D "$HEADER_FILE" -X POST "$BAS
     -H "Content-Type: application/json" \
     -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"secret123\"}")
 test "$code" = "200"
-grep -qi '^set-cookie: JSESSIONID=' "$HEADER_FILE"
-grep -qi 'HttpOnly' "$HEADER_FILE"
-grep -qi 'SameSite=Lax' "$HEADER_FILE"
+COOKIE_LINE=$(grep -i '^set-cookie: JSESSIONID=' "$HEADER_FILE")
+test -n "$COOKIE_LINE"
+echo "$COOKIE_LINE" | grep -qi 'HttpOnly'
+echo "$COOKIE_LINE" | grep -qi 'SameSite=Lax'
 if grep -qiE '^set-cookie:.*(Max-Age|Expires=)' "$HEADER_FILE"; then
     echo "FAILED: the session cookie must go away when the browser closes"
     cat "$HEADER_FILE"; exit 1
@@ -173,5 +174,18 @@ code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/log
     -H "Content-Type: application/json" \
     -d '{"email":"student@canteen.local","password":"student123"}')
 test "$code" = "200"
+
+echo "[Auth] 14. A very long email is still counted -> 429 on the sixth try"
+LONG_EMAIL="$(printf 'a%.0s' {1..400})@canteen.local"
+for i in 1 2 3 4 5; do
+    code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+        -H "Content-Type: application/json" \
+        -d "{\"email\":\"$LONG_EMAIL\",\"password\":\"wrongpass\"}")
+    test "$code" = "401"
+done
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$LONG_EMAIL\",\"password\":\"wrongpass\"}")
+test "$code" = "429"
 
 echo "[Auth] PASS"
