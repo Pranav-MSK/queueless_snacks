@@ -303,7 +303,7 @@ public class OrderService {
                 if (order.getOrderStatus() == OrderStatus.CANCELLED) {
                     throw ApiException.conflict("A cancelled order cannot take a payment");
                 }
-                if (!paymentDao.markPaid(conn, orderId, null)) {
+                if (!paymentDao.markPaid(conn, orderId, null, Instant.now(clock))) {
                     throw ApiException.conflict("Only a PENDING counter payment can be marked PAID");
                 }
                 conn.commit();
