@@ -48,6 +48,7 @@ import java.util.UUID;
 public class OrderService {
 
     private static final int MAX_QUANTITY = 20;
+    private static final int MAX_ACTIVE_PER_SLOT = 2;
 
     /**
      * One checkout result. A repeated key returns `created = false`.
@@ -120,6 +121,12 @@ public class OrderService {
             try {
                 if (!pickupSlotDao.incrementBookedCount(conn, slot.getSlotId())) {
                     throw ApiException.conflict("Pickup slot is full");
+                }
+                // The slot row is now locked, so this count sees the orders of
+                // every other checkout that just finished in this slot.
+                if (orderDao.countActiveForStudentInSlot(conn, userId, slot.getSlotId()) >= MAX_ACTIVE_PER_SLOT) {
+                    throw ApiException.conflict("You already hold " + MAX_ACTIVE_PER_SLOT
+                            + " places in this slot");
                 }
                 orderDao.create(conn, order);
                 for (OrderItem item : items) {

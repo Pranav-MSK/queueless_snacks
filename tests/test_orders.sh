@@ -193,6 +193,16 @@ import json, sys
 print(json.load(open(sys.argv[1]))[-1]["slotId"])
 PY
 )
+SECOND_SLOT_ID=$(python3 - "$SLOT_FILE" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))[1]["slotId"])
+PY
+)
+THIRD_SLOT_ID=$(python3 - "$SLOT_FILE" <<'PY'
+import json, sys
+print(json.load(open(sys.argv[1]))[2]["slotId"])
+PY
+)
 BOOKED_BEFORE=$(booked_count "$FIRST_SLOT_ID")
 
 curl -s -o "$FOOD_FILE" "${API}/foods"
@@ -362,7 +372,7 @@ if have_db; then
     test "$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${LAST_SLOT_ID};")" = "1"
     test "$(db "SELECT COUNT(*) FROM pickup_slots WHERE booked_count > max_capacity;")" = "0"
     # The race needs an almost-full slot, so put the counter back in line with
-    # the live orders. Step 29 checks this balance on every slot.
+    # the live orders. Step 30 checks this balance on every slot.
     db "UPDATE pickup_slots SET booked_count = (SELECT COUNT(*) FROM orders o WHERE o.slot_id = ${LAST_SLOT_ID} AND o.order_status <> 'CANCELLED') WHERE slot_id = ${LAST_SLOT_ID};"
 else
     echo "[Orders] Skipped last-seat race: mariadb client not found"
@@ -398,28 +408,28 @@ call GET "/orders/${ONLINE_ORDER_ID}" 200 "" "$COOKIE_ADMIN"
 
 echo "[Orders] 22. The same checkout key twice places one order -> 201 then 200"
 IDEM_KEY="idem-${RUN_ID}-repeat"
-IDEM_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"idempotencyKey\":\"${IDEM_KEY}\",\"items\":${ITEMS_JSON}}"
+IDEM_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${SECOND_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"idempotencyKey\":\"${IDEM_KEY}\",\"items\":${ITEMS_JSON}}"
 call POST /orders 201 "$IDEM_BODY" "$COOKIE_A"
 IDEM_ORDER_ID=$(json_value order.orderId)
 call GET /orders/my 200 "" "$COOKIE_A"
 ORDER_COUNT_AFTER_IDEM=$(my_order_count)
 refresh_slots
-BOOKED_AFTER_IDEM=$(booked_count "$FIRST_SLOT_ID")
+BOOKED_AFTER_IDEM=$(booked_count "$SECOND_SLOT_ID")
 call POST /orders 200 "$IDEM_BODY" "$COOKIE_A"
 test "$(json_value order.orderId)" = "$IDEM_ORDER_ID"
 call GET /orders/my 200 "" "$COOKIE_A"
 test "$(my_order_count)" = "$ORDER_COUNT_AFTER_IDEM"
 refresh_slots
-test "$(booked_count "$FIRST_SLOT_ID")" = "$BOOKED_AFTER_IDEM"
+test "$(booked_count "$SECOND_SLOT_ID")" = "$BOOKED_AFTER_IDEM"
 LONG_KEY=$(printf 'k%.0s' $(seq 1 65))
 call POST /orders 400 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"idempotencyKey\":\"${LONG_KEY}\",\"items\":${ITEMS_JSON}}" "$COOKIE_A"
 
 if have_db; then
     echo "[Orders] 23. Two checkouts with one key at the same time place one order"
     RACE_KEY="idem-${RUN_ID}-race"
-    RACE_IDEM_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"idempotencyKey\":\"${RACE_KEY}\",\"items\":${ITEMS_JSON}}"
-    ORDERS_BEFORE=$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${FIRST_SLOT_ID};")
-    BOOKED_BEFORE_RACE=$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${FIRST_SLOT_ID};")
+    RACE_IDEM_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${SECOND_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"idempotencyKey\":\"${RACE_KEY}\",\"items\":${ITEMS_JSON}}"
+    ORDERS_BEFORE=$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${SECOND_SLOT_ID};")
+    BOOKED_BEFORE_RACE=$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${SECOND_SLOT_ID};")
     curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" \
         -b "$COOKIE_A" -d "$RACE_IDEM_BODY" "${API}/orders" > "$CODE_A_FILE" &
     RACE_A=$!
@@ -428,8 +438,8 @@ if have_db; then
     RACE_B=$!
     wait "$RACE_A" "$RACE_B"
     echo "[Orders] idempotent race results: $(cat "$CODE_A_FILE") $(cat "$CODE_B_FILE")"
-    test "$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${FIRST_SLOT_ID};")" = "$((ORDERS_BEFORE + 1))"
-    test "$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${FIRST_SLOT_ID};")" = "$((BOOKED_BEFORE_RACE + 1))"
+    test "$(db "SELECT COUNT(*) FROM orders WHERE slot_id = ${SECOND_SLOT_ID};")" = "$((ORDERS_BEFORE + 1))"
+    test "$(db "SELECT booked_count FROM pickup_slots WHERE slot_id = ${SECOND_SLOT_ID};")" = "$((BOOKED_BEFORE_RACE + 1))"
     test "$(db "SELECT COUNT(*) FROM orders WHERE idempotency_key = '${RACE_KEY}';")" = "1"
     test "$(db "SELECT COUNT(*) FROM pickup_slots WHERE booked_count > max_capacity;")" = "0"
 else
@@ -493,7 +503,29 @@ data = json.load(open(sys.argv[1]))
 assert data["payment"]["paymentStatus"] == "REFUNDED", data["payment"]
 PY
 
-echo "[Orders] 29. Every slot keeps booked_count equal to its live orders"
+echo "[Orders] 29. One student holds at most 2 places in one slot -> 409"
+LIMIT_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${THIRD_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}"
+call POST /orders 201 "$LIMIT_BODY" "$COOKIE_B"
+LIMIT_ORDER_ID=$(json_value order.orderId)
+call POST /orders 201 "$LIMIT_BODY" "$COOKIE_B"
+call POST /orders 409 "$LIMIT_BODY" "$COOKIE_B"
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 409 and "2 places" in data["message"], data
+PY
+call PUT "/orders/${LIMIT_ORDER_ID}/cancel" 200 "" "$COOKIE_B"
+call POST /orders 201 "$LIMIT_BODY" "$COOKIE_B"
+call GET /orders/my 200 "" "$COOKIE_B"
+python3 - "$RESP_FILE" "$THIRD_SLOT_ID" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+active = [o for o in data
+          if o["order"]["slotId"] == int(sys.argv[2]) and o["order"]["orderStatus"] != "CANCELLED"]
+assert len(active) == 2, active
+PY
+
+echo "[Orders] 30. Every slot keeps booked_count equal to its live orders"
 if have_db; then
     check_slot_counts
     echo "[Orders] all slot counts match their live orders"
