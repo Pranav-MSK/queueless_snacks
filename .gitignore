@@ -38,3 +38,8 @@ release.properties
 .settings/
 .classpath
 .project
+
+# Agent planning, status and instruction files
+PROJECT_SPECIFICATION.md
+LAST_STATE.md
+SKILLS.md

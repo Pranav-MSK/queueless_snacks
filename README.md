@@ -66,3 +66,19 @@ Seeded demo accounts (created automatically on startup if missing):
 - **Staff:** `staff@canteen.local` / `staff123`
 - **Student:** `student@canteen.local` / `student123`
 
+## Menu APIs
+
+Public (no login):
+- `GET /api/categories` — List categories
+- `GET /api/foods` — List active food items; optional `?categoryId=`
+- `GET /api/foods/{id}` — Food details; returns 404 for a deactivated item
+
+ADMIN only:
+- `POST /api/admin/categories` — Create a category
+- `PUT /api/admin/categories/{id}` — Edit a category
+- `DELETE /api/admin/categories/{id}` — Delete an empty category; returns 409 when food items use it
+- `POST /api/admin/foods` — Create a food item
+- `PUT /api/admin/foods/{id}` — Edit a food item
+- `PATCH /api/admin/foods/{id}/availability?available=true|false` — Set availability
+- `PATCH /api/admin/foods/{id}/deactivate` — Deactivate a food item
+
