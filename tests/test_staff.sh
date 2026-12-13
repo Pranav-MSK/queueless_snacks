@@ -201,21 +201,27 @@ if have_db; then
     test "$(db "SELECT COUNT(*) FROM order_status_history WHERE order_id = ${ORDER_ID} AND new_status = 'PREPARING';")" = "1"
 fi
 
-echo "[Staff] 10. PREPARING -> READY_FOR_PICKUP -> COLLECTED, then stop"
+echo "[Staff] 10. PREPARING -> READY_FOR_PICKUP, then an unpaid collect -> 409"
 call PUT "/staff/orders/${ORDER_ID}/status" 200 '{"status":"READY_FOR_PICKUP"}'
 test "$(json_value order.orderStatus)" = "READY_FOR_PICKUP"
-call PUT "/staff/orders/${ORDER_ID}/status" 200 '{"status":"COLLECTED"}'
+call PUT "/staff/orders/${ORDER_ID}/status" 409 '{"status":"COLLECTED"}'
 python3 - "$RESP_FILE" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
-assert data["order"]["orderStatus"] == "COLLECTED", data["order"]
-pairs = [(h["oldStatus"], h["newStatus"]) for h in data["statusHistory"]]
-assert pairs == [(None, "ACCEPTED"), ("ACCEPTED", "PREPARING"),
-                 ("PREPARING", "READY_FOR_PICKUP"), ("READY_FOR_PICKUP", "COLLECTED")], pairs
+assert data["status"] == 409 and "PENDING" in data["message"], data
 PY
-call PUT "/staff/orders/${ORDER_ID}/status" 409 '{"status":"PREPARING"}'
+call GET "/orders/${ORDER_ID}" 200 "" "$COOKIE_STAFF"
+test "$(json_value order.orderStatus)" = "READY_FOR_PICKUP"
 
-echo "[Staff] 11. Counter payment PENDING -> PAID, then no second change"
+call PUT "/staff/orders/${ORDER_ID}/status" 409 '{"status":"COLLECTED"}'
+call GET "/staff/orders?date=${TEST_DATE}" 200
+python3 - "$RESP_FILE" "$ORDER_ID" <<'PY'
+import json, sys
+row = next(r for r in json.load(open(sys.argv[1])) if r["orderId"] == int(sys.argv[2]))
+assert row["orderStatus"] == "READY_FOR_PICKUP" and row["paymentStatus"] == "PENDING", row
+PY
+
+echo "[Staff] 11. Counter payment PENDING -> PAID, then COLLECTED, then no second change"
 call PUT "/staff/orders/${ORDER_ID}/payment" 200 '{"paymentStatus":"PAID"}'
 python3 - "$RESP_FILE" <<'PY'
 import json, sys
@@ -228,6 +234,16 @@ PY
 call PUT "/staff/orders/${ORDER_ID}/payment" 409 '{"paymentStatus":"PAID"}'
 call PUT "/staff/orders/${ORDER_ID}/payment" 400 '{"paymentStatus":"REFUNDED"}'
 call PUT "/staff/orders/${ORDER_ID}/payment" 400 ''
+call PUT "/staff/orders/${ORDER_ID}/status" 200 '{"status":"COLLECTED"}'
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["order"]["orderStatus"] == "COLLECTED", data["order"]
+pairs = [(h["oldStatus"], h["newStatus"]) for h in data["statusHistory"]]
+assert pairs == [(None, "ACCEPTED"), ("ACCEPTED", "PREPARING"),
+                 ("PREPARING", "READY_FOR_PICKUP"), ("READY_FOR_PICKUP", "COLLECTED")], pairs
+PY
+call PUT "/staff/orders/${ORDER_ID}/status" 409 '{"status":"PREPARING"}'
 
 echo "[Staff] 12. Cancelled order refuses a status step and a payment -> 409"
 CANCEL_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_B},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}"

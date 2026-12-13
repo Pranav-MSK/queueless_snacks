@@ -169,6 +169,7 @@ Rules:
 
 - The only status steps are `ACCEPTED → PREPARING → READY_FOR_PICKUP → COLLECTED`. Any other step gives 409, including a repeat of the current status, a jump, and a change on a `CANCELLED` order
 - Each status step writes one history row with the old status, the new status and the staff user id. The row lock on the order stops two clicks from writing two rows
+- `COLLECTED` gives 409 while the payment is not `PAID`, so no food leaves the counter unpaid. The check runs under the same order row lock, so a payment change cannot slip in between. Take the payment first, then collect
 - Only `PENDING → PAID` is allowed for a payment. A paid or refunded payment gives 409, and a cancelled order gives 409. Only `PAID` is accepted in the body; any other value gives 400
 - A queue row holds the order, the student name, the slot date and times, the payment method and status, and the food lines. One query builds the whole queue, so staff need no second call per order
 
