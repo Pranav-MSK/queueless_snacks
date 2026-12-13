@@ -132,13 +132,14 @@ echo "[Staff] 5. Student places a counter order for the test date"
 refresh_slots
 mapfile -t SLOT_IDS < <(python3 - "$SLOT_FILE" <<'PY'
 import json, sys
-for slot in json.load(open(sys.argv[1]))[:3]:
+for slot in json.load(open(sys.argv[1]))[:4]:
     print(slot["slotId"])
 PY
 )
 SLOT_A="${SLOT_IDS[0]}"
 SLOT_B="${SLOT_IDS[1]}"
 SLOT_C="${SLOT_IDS[2]}"
+SLOT_D="${SLOT_IDS[3]}"
 curl -s -o "$FOOD_FILE" "${API}/foods"
 FOOD_ID=$(python3 - "$FOOD_FILE" <<'PY'
 import json, sys
@@ -288,5 +289,33 @@ if have_db; then
 else
     echo "[Staff] Skipped slot count check: mariadb client not found"
 fi
+
+echo "[Staff] 17. Queue rows carry the food lines"
+read -r FOOD_2A FOOD_2B < <(python3 - "$FOOD_FILE" <<'PY'
+import json, sys
+foods = [f for f in json.load(open(sys.argv[1])) if f["availability"] and f["active"]]
+assert len(foods) >= 2, foods
+print(foods[0]["foodId"], foods[1]["foodId"])
+PY
+)
+MULTI_ITEMS="[{\"foodId\":${FOOD_2A},\"quantity\":2},{\"foodId\":${FOOD_2B},\"quantity\":1}]"
+MULTI_BODY="{\"orderType\":\"SCHEDULED\",\"slotId\":${SLOT_D},\"paymentMethod\":\"COUNTER\",\"items\":${MULTI_ITEMS}}"
+call POST /orders 201 "$MULTI_BODY" "$COOKIE_STUDENT"
+MULTI_ORDER_ID=$(json_value order.orderId)
+call GET "/staff/orders?date=${TEST_DATE}" 200
+python3 - "$RESP_FILE" "$MULTI_ORDER_ID" "$ORDER_ID" <<'PY'
+import json, sys
+rows = json.load(open(sys.argv[1]))
+assert all(isinstance(r["items"], list) for r in rows), rows
+row = next(r for r in rows if r["orderId"] == int(sys.argv[2]))
+items = row["items"]
+assert len(items) == 2, items
+assert all(i["foodNameSnapshot"] for i in items), items
+assert sorted(i["quantity"] for i in items) == [1, 2], items
+assert all(float(i["unitPrice"]) > 0 for i in items), items
+assert round(sum(float(i["subtotal"]) for i in items), 2) == round(float(row["totalAmount"]), 2), row
+single = next(r for r in rows if r["orderId"] == int(sys.argv[3]))
+assert len(single["items"]) == 1, single
+PY
 
 echo "[Staff] PASS"

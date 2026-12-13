@@ -170,7 +170,7 @@ Rules:
 - The only status steps are `ACCEPTED → PREPARING → READY_FOR_PICKUP → COLLECTED`. Any other step gives 409, including a repeat of the current status, a jump, and a change on a `CANCELLED` order
 - Each status step writes one history row with the old status, the new status and the staff user id. The row lock on the order stops two clicks from writing two rows
 - Only `PENDING → PAID` is allowed for a payment. A paid or refunded payment gives 409, and a cancelled order gives 409. Only `PAID` is accepted in the body; any other value gives 400
-- A queue row holds the order, the student name, the slot date and times, and the payment method and status
+- A queue row holds the order, the student name, the slot date and times, the payment method and status, and the food lines. One query builds the whole queue, so staff need no second call per order
 
 Queue row:
 
@@ -187,9 +187,14 @@ Queue row:
   "totalAmount": 120.00,
   "orderStatus": "ACCEPTED",
   "paymentMethod": "COUNTER",
-  "paymentStatus": "PENDING"
+  "paymentStatus": "PENDING",
+  "items": [
+    { "foodId": 3, "foodNameSnapshot": "Paneer Wrap", "quantity": 2, "unitPrice": 60.00, "subtotal": 120.00 }
+  ]
 }
 ```
+
+The `items` list keeps the food name and price at the time of the order, as the order detail does. `foodId` lets staff match the line to the live menu.
 
 ## Error Format
 
