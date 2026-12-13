@@ -4,9 +4,9 @@ Executable API feature tests using `curl` and `python3` assertions against a run
 
 ## Usage
 
-1. Start the application (and ensure MariaDB is running):
+1. Start the application with the demo accounts (and ensure MariaDB is running). Most suites log in as the demo admin, staff and student:
    ```bash
-   java -jar target/smart-canteen.jar
+   java -jar target/smart-canteen.jar --canteen.demo-data.enabled=true
    ```
 2. Run all feature tests:
    ```bash
@@ -26,6 +26,7 @@ Executable API feature tests using `curl` and `python3` assertions against a run
 - `test_ui.sh` — The five pages and their assets load, the menu, slot and queue data load for the role that may see them, a student is refused the staff page, and the ADMIN lists answer 401/403/200
 - `test_health.sh` — Application and MariaDB JDBC health endpoints (`/api/health`, `/api/health/db`)
 - `test_auth.sh` — Registration, validation, duplicate email, BCrypt login, the session cookie flags, the login attempt limit and its reset, session `/me`, logout, and seeded admin login
+- `test_admin_users.sh` — The account endpoints: 401 for anonymous and 403 for a student, staff account creation and its validation (missing name, bad email, short password, duplicate email), the account list with no password hash, a password change (short password 400, unknown id 404, admin target 403), and the login with the old password (401) and the new one (200)
 - `test_menu.sh` — Public menu read APIs, the `?categoryId=` filter, ADMIN-only category and food writes, role checks (401/403), category deactivate/reactivate, and inactive-item filtering
 - `test_slots.sh` — Slot list for one date (32 slots, 08:00–16:00), full slots shown with `full: true`, past/too-soon slots omitted, login required, 400 on a missing or bad date, and the shared error body
 - `test_orders.sh` — Checkout rules (401/403, bad type, empty cart, bad quantity, unknown, unavailable and deactivated food), server-side total, item snapshots, order history and details, failed and successful online payment, cancellation and capacity release, staff/admin read, the last-seat race, the idempotency key (repeat and same-key race), a duplicate food id, a quantity above 20, a past slot, the 30-minute notice, the refund on a cancelled PAID order, the 2-places-per-slot limit, order history paging, and a balance check that every slot's `booked_count` equals its live orders
@@ -36,6 +37,8 @@ Executable API feature tests using `curl` and `python3` assertions against a run
 `test_menu.sh` adds a test category and food item to the database on each run. It uses unique names, so repeated runs do not conflict. When the run ends, it deletes its own test rows from the database. Cleanup needs the `mariadb` client and database access. It uses `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASS` (defaults: `127.0.0.1`, `3306`, `smart_canteen`, `jdbcuser`, `jdbc_user`). If the client or the database is not available, the test prints a message and skips cleanup.
 
 `test_slots.sh` creates slots for today and for three days ahead. When the run ends, it deletes those slot rows. Slots that hold orders are kept. It uses the same `DB_*` variables as `test_menu.sh`, and skips the cleanup and the full-slot check if the `mariadb` client is missing.
+
+`test_admin_users.sh` creates one staff account. When the run ends, it deletes that account by its email. It uses the same `DB_*` variables, and skips cleanup if the `mariadb` client is missing.
 
 `test_staff.sh` registers one test student and places orders for a date six days ahead. When the run ends, it deletes the orders of its student (items, payments and history cascade), the unused slots for that date, and the student. It uses the same `DB_*` variables, and skips the database checks if the `mariadb` client is missing.
 
