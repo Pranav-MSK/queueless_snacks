@@ -87,3 +87,31 @@ ADMIN only:
 - `PATCH /api/admin/foods/{id}/availability?available=true|false` — Set availability
 - `PATCH /api/admin/foods/{id}/deactivate` — Deactivate a food item
 
+## Pickup Slot API
+
+Logged in (any role):
+- `GET /api/slots?date=YYYY-MM-DD` — Slots for one day, from 08:00 to 16:00 in 15-minute steps, 20 orders per slot
+  - Past slots and slots that start in less than 30 minutes are left out
+  - Full slots stay in the list, with `"full": true` and `"remainingCapacity": 0`; the booking is refused in checkout
+  - A past date gives an empty list (200). A bad date gives 400. No login gives 401
+  ```json
+  {
+    "slotId": 12,
+    "slotDate": "2026-12-13",
+    "startTime": "08:00",
+    "endTime": "08:15",
+    "maxCapacity": 20,
+    "bookedCount": 20,
+    "remainingCapacity": 0,
+    "full": true
+  }
+  ```
+
+## Error Format
+
+Every error uses one body:
+
+```json
+{ "status": 400, "error": "Bad Request", "message": "Missing required parameter: date" }
+```
+
