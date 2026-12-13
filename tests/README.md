@@ -27,4 +27,22 @@ Executable API feature tests using `curl` and `python3` assertions against a run
 - `test_auth.sh` — Registration, validation, duplicate email, BCrypt login, session `/me`, logout, and seeded admin login
 - `test_menu.sh` — Public menu read APIs, the `?categoryId=` filter, ADMIN-only category and food writes, role checks (401/403), category deactivate/reactivate, and inactive-item filtering
 
-`test_menu.sh` adds a test category and food item to the database on each run. It uses unique names, so repeated runs do not conflict. It leaves one deactivated category behind on each run.
+`test_menu.sh` adds a test category and food item to the database on each run. It uses unique names, so repeated runs do not conflict. When the run ends, it deletes its own test rows from the database. Cleanup needs the `mariadb` client and database access. It uses `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASS` (defaults: `127.0.0.1`, `3306`, `smart_canteen`, `jdbcuser`, `jdbc_user`). If the client or the database is not available, the test prints a message and skips cleanup.
+
+## Clean up old menu test data
+
+Earlier runs of `test_menu.sh` left deactivated test categories and food items in the database. Remove them with:
+
+```bash
+mariadb -h 127.0.0.1 -u jdbcuser -pjdbc_user smart_canteen <<'SQL'
+DELETE f FROM food_items f
+  JOIN categories c ON c.category_id = f.category_id
+ WHERE c.category_name LIKE 'Test Category %'
+    OR c.category_name LIKE 'Empty Category %';
+DELETE FROM categories
+ WHERE category_name LIKE 'Test Category %'
+    OR category_name LIKE 'Empty Category %';
+SQL
+```
+
+This deletes only rows that the menu tests created.
