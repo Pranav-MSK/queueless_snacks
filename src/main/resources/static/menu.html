@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Canteen - Menu</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="nav" id="nav"></header>
+<main>
+    <p class="message" id="message"></p>
+    <div class="grid two">
+        <section>
+            <div class="card">
+                <h1>Menu</h1>
+                <div id="category-filter" class="actions"></div>
+            </div>
+            <div id="foods" class="grid cards"></div>
+        </section>
+
+        <aside>
+            <section class="card">
+                <h2>Your cart</h2>
+                <div id="cart"><p class="muted">The cart is empty.</p></div>
+                <div class="total"><span>Total</span><span id="cart-total">0.00</span></div>
+            </section>
+
+            <section class="card">
+                <h2>Checkout</h2>
+                <label for="order-type">Order type</label>
+                <select id="order-type">
+                    <option value="SCHEDULED">Scheduled (at least 30 minutes ahead)</option>
+                    <option value="INSTANT">Instant (today)</option>
+                </select>
+
+                <label for="slot-date">Pickup date</label>
+                <input id="slot-date" type="date">
+
+                <label for="slot">Pickup slot</label>
+                <select id="slot"></select>
+
+                <label for="payment-method">Payment</label>
+                <select id="payment-method">
+                    <option value="COUNTER">Pay at the counter</option>
+                    <option value="ONLINE">Pay online now</option>
+                </select>
+
+                <div id="simulate-wrap" class="hidden">
+                    <label><input id="simulate" type="checkbox" checked style="width: auto;"> Simulate a successful payment</label>
+                </div>
+
+                <div class="actions">
+                    <button type="button" id="place-order">Place order</button>
+                </div>
+                <p class="message" id="checkout-message"></p>
+            </section>
+        </aside>
+    </div>
+</main>
+
+<script src="app.js"></script>
+<script>
+    const { el, esc, money, api, guard, message, today, newKey } = Canteen;
+
+    const cart = new Map();
+    let foods = [];
+    let categories = [];
+    let activeCategory = '';
+    let idempotencyKey = newKey();
+
+    function checkoutMessage(text, kind) {
+        const node = el('checkout-message');
+        node.textContent = text || '';
+        node.className = 'message ' + (text ? (kind || 'error') : '');
+    }
+
+    function renderCategories() {
+        const buttons = [''].concat(categories.map((c) => c.categoryId)).map((id) => {
+            const label = id === '' ? 'All' : categories.find((c) => c.categoryId === id).categoryName;
+            return '<button type="button" class="' + (String(activeCategory) === String(id) ? '' : 'secondary')
+                + '" data-category="' + id + '">' + esc(label) + '</button>';
+        });
+        el('category-filter').innerHTML = buttons.join('');
+        el('category-filter').querySelectorAll('button').forEach((button) => {
+            button.addEventListener('click', () => {
+                activeCategory = button.dataset.category;
+                renderCategories();
+                renderFoods();
+            });
+        });
+    }
+
+    function visibleFoods() {
+        return foods.filter((food) => !activeCategory || String(food.categoryId) === String(activeCategory));
+    }
+
+    function renderFoods() {
+        const list = visibleFoods();
+        if (list.length === 0) {
+            el('foods').innerHTML = '<div class="card"><p class="muted">No food items in this category.</p></div>';
+            return;
+        }
+        el('foods').innerHTML = list.map((food) => {
+            const canAdd = food.availability && food.active;
+            return '<article class="card food">'
+                + '<h3>' + esc(food.foodName) + '</h3>'
+                + '<p class="muted">' + esc(food.categoryName || '') + '</p>'
+                + (food.description ? '<p>' + esc(food.description) + '</p>' : '')
+                + '<p class="price">' + money(food.price) + '</p>'
+                + '<p>' + (canAdd ? '<span class="badge ok">Available</span>'
+                    : '<span class="badge bad">Not available</span>') + '</p>'
+                + '<div class="actions"><button type="button" data-add="' + food.foodId + '"'
+                + (canAdd ? '' : ' disabled') + '>Add to cart</button></div>'
+                + '</article>';
+        }).join('');
+        el('foods').querySelectorAll('[data-add]').forEach((button) => {
+            button.addEventListener('click', () => addToCart(Number(button.dataset.add)));
+        });
+    }
+
+    function addToCart(foodId) {
+        const food = foods.find((item) => item.foodId === foodId);
+        if (!food) {
+            return;
+        }
+        const line = cart.get(foodId) || { food, quantity: 0 };
+        if (line.quantity >= 20) {
+            message('You can order at most 20 of one item.');
+            return;
+        }
+        line.quantity += 1;
+        cart.set(foodId, line);
+        renderCart();
+    }
+
+    function renderCart() {
+        if (cart.size === 0) {
+            el('cart').innerHTML = '<p class="muted">The cart is empty.</p>';
+            el('cart-total').textContent = '0.00';
+            return;
+        }
+        el('cart').innerHTML = Array.from(cart.values()).map((line) => {
+            const subtotal = Number(line.food.price) * line.quantity;
+            return '<div class="line"><span>' + esc(line.food.foodName) + ' × ' + line.quantity
+                + ' <span class="muted">(' + money(subtotal) + ')</span></span>'
+                + '<span><button type="button" class="secondary" data-minus="' + line.food.foodId + '">−</button> '
+                + '<button type="button" class="secondary" data-plus="' + line.food.foodId + '">+</button> '
+                + '<button type="button" class="danger" data-remove="' + line.food.foodId + '">Remove</button></span></div>';
+        }).join('');
+        el('cart').querySelectorAll('[data-plus]').forEach((b) => b.addEventListener('click', () => addToCart(Number(b.dataset.plus))));
+        el('cart').querySelectorAll('[data-minus]').forEach((b) => b.addEventListener('click', () => {
+            const id = Number(b.dataset.minus);
+            const line = cart.get(id);
+            line.quantity -= 1;
+            if (line.quantity <= 0) {
+                cart.delete(id);
+            }
+            renderCart();
+        }));
+        el('cart').querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => {
+            cart.delete(Number(b.dataset.remove));
+            renderCart();
+        }));
+        const total = Array.from(cart.values()).reduce((sum, line) => sum + Number(line.food.price) * line.quantity, 0);
+        el('cart-total').textContent = money(total);
+    }
+
+    async function loadSlots() {
+        const date = el('slot-date').value;
+        el('slot').innerHTML = '<option value="">Loading slots...</option>';
+        try {
+            const slots = await api('/slots?date=' + encodeURIComponent(date));
+            if (slots.length === 0) {
+                el('slot').innerHTML = '<option value="">No slots on this date</option>';
+                return;
+            }
+            el('slot').innerHTML = slots.map((slot) =>
+                '<option value="' + slot.slotId + '"' + (slot.full ? ' disabled' : '') + '>'
+                + esc(slot.startTime) + ' - ' + esc(slot.endTime)
+                + (slot.full ? ' (full)' : ' (' + slot.remainingCapacity + ' places)')
+                + '</option>').join('');
+        } catch (error) {
+            el('slot').innerHTML = '<option value="">Slots could not load</option>';
+            checkoutMessage(error.message);
+        }
+    }
+
+    el('slot-date').addEventListener('change', loadSlots);
+    el('order-type').addEventListener('change', () => {
+        const instant = el('order-type').value === 'INSTANT';
+        if (instant) {
+            el('slot-date').value = today();
+        }
+        el('slot-date').disabled = instant;
+        loadSlots();
+    });
+    el('payment-method').addEventListener('change', () => {
+        el('simulate-wrap').classList.toggle('hidden', el('payment-method').value !== 'ONLINE');
+    });
+
+    el('place-order').addEventListener('click', async () => {
+        checkoutMessage('');
+        if (cart.size === 0) {
+            checkoutMessage('Add at least one item to the cart.');
+            return;
+        }
+        const slotId = Number(el('slot').value);
+        if (!slotId) {
+            checkoutMessage('Choose a pickup slot.');
+            return;
+        }
+        const paymentMethod = el('payment-method').value;
+        const body = {
+            orderType: el('order-type').value,
+            slotId: slotId,
+            paymentMethod: paymentMethod,
+            idempotencyKey: idempotencyKey,
+            items: Array.from(cart.values()).map((line) => ({ foodId: line.food.foodId, quantity: line.quantity }))
+        };
+        if (paymentMethod === 'ONLINE') {
+            body.simulatePaymentSuccess = el('simulate').checked;
+        }
+        el('place-order').disabled = true;
+        try {
+            const placed = await api('/orders', { method: 'POST', body: body });
+            checkoutMessage('Order #' + placed.order.orderId + ' placed. Open My orders to see it.', 'ok');
+            cart.clear();
+            renderCart();
+            idempotencyKey = newKey();
+            await loadSlots();
+        } catch (error) {
+            // The key stays the same, so a retry cannot place a second order.
+            checkoutMessage(error.message);
+        } finally {
+            el('place-order').disabled = false;
+        }
+    });
+
+    (async () => {
+        try {
+            await guard('STUDENT');
+            categories = await api('/categories');
+            foods = await api('/foods');
+            renderCategories();
+            renderFoods();
+            renderCart();
+            el('slot-date').value = today();
+            await loadSlots();
+        } catch (error) {
+            if (error.status !== 401) {
+                message(error.message);
+            }
+        }
+    })();
+</script>
+</body>
+</html>
