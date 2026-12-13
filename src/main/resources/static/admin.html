@@ -136,7 +136,7 @@
 
 <script src="app.js"></script>
 <script>
-    const { el, esc, money, time, api, guard, message, today } = Canteen;
+    const { el, esc, money, fmtTime, api, guard, message, today } = Canteen;
 
     let categories = [];
     let foods = [];
@@ -256,7 +256,7 @@
             ? '<tr><td colspan="11" class="muted">No slots with orders in this range.</td></tr>'
             : report.bySlot.map((row) =>
                 '<tr><td>' + esc(row.slotDate) + '</td>'
-                + '<td>' + esc(time(row.startTime)) + ' - ' + esc(time(row.endTime)) + '</td>'
+                + '<td>' + esc(fmtTime(row.startTime)) + ' - ' + esc(fmtTime(row.endTime)) + '</td>'
                 + '<td>' + row.bookedCount + ' / ' + row.maxCapacity + '</td>'
                 + totalsCells(row.totals) + '</tr>').join('');
     }

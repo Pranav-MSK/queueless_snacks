@@ -73,7 +73,7 @@ The app serves plain HTML, CSS and JavaScript from `src/main/resources/static/`.
 - Every page shows the server error text from the `{status, error, message}` body. A 401 sends the visitor to the login page and returns them to the page they asked for.
 - The checkout screen sends one `idempotencyKey` per attempt and keeps it after a failure, so a retry cannot place a second order.
 - `admin.html` reads the ADMIN lists `GET /api/admin/categories` and `GET /api/admin/foods`, because the public lists hide inactive rows and an admin must see them to activate them again.
-- Static files are sent with `Cache-Control: no-cache`, so a browser checks for a new copy on each load.
+- Static files are sent with `Cache-Control: no-cache, no-store`, so the browser never keeps a copy. The jar stamps every file with one fixed date, so a kept copy can look unchanged after the jar changes.
 
 ## Authentication & Accounts
 

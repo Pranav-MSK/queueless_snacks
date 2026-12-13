@@ -131,5 +131,5 @@ const Canteen = (() => {
         return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     }
 
-    return { el, esc, money, dateTime, time: fmtTime, api, currentUser, message, guard, newKey, today, HOME };
+    return { el, esc, money, dateTime, fmtTime, api, currentUser, message, guard, newKey, today, HOME };
 })();
