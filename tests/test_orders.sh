@@ -18,6 +18,10 @@ CODE_B_FILE=$(mktemp)
 RUN_ID="$(date +%s)_$$"
 TODAY=$(date +%F)
 ORDER_DATE=$(date -d "+5 days" +%F)
+PAST_DATE=$(date -d "-2 days" +%F)
+SOON_DATE=$(date -d "+7 minutes" +%F)
+SOON_TIME=$(date -d "+7 minutes" +%H:%M:00)
+SOON_END=$(date -d "+22 minutes" +%H:%M:00)
 EMAIL_A="order_test_a_${RUN_ID}@canteen.local"
 EMAIL_B="order_test_b_${RUN_ID}@canteen.local"
 INACTIVE_FOOD_NAME="Order Test Food ${RUN_ID}"
@@ -53,6 +57,10 @@ DELETE o FROM orders o
 DELETE FROM food_items WHERE food_name = '${INACTIVE_FOOD_NAME}';
 DELETE FROM pickup_slots
  WHERE slot_date = '${ORDER_DATE}'
+   AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
+DELETE FROM pickup_slots
+ WHERE ((slot_date = '${PAST_DATE}' AND start_time = '08:00:00')
+     OR (slot_date = '${SOON_DATE}' AND start_time = '${SOON_TIME}'))
    AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
 DELETE FROM users WHERE email LIKE 'order\\_test\\_%@canteen.local';
 SQL
@@ -410,6 +418,47 @@ if have_db; then
     test "$(db "SELECT COUNT(*) FROM pickup_slots WHERE booked_count > max_capacity;")" = "0"
 else
     echo "[Orders] Skipped idempotent race: mariadb client not found"
+fi
+
+echo "[Orders] 24. Duplicate food id in one cart -> 400"
+call POST /orders 400 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[{\"foodId\":1,\"quantity\":1},{\"foodId\":1,\"quantity\":2}]}" "$COOKIE_A"
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 400 and "Duplicate food" in data["message"], data
+PY
+
+echo "[Orders] 25. Quantity above 20 -> 400"
+call POST /orders 400 "{\"orderType\":\"SCHEDULED\",\"slotId\":${FIRST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":[{\"foodId\":1,\"quantity\":21}]}" "$COOKIE_A"
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 400 and "between 1 and 20" in data["message"], data
+PY
+
+if have_db; then
+    echo "[Orders] 26. Past pickup slot -> 400"
+    db "DELETE FROM pickup_slots WHERE slot_date = '${PAST_DATE}' AND start_time = '08:00:00' AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);"
+    PAST_SLOT_ID=$(db "INSERT INTO pickup_slots (slot_date, start_time, end_time, max_capacity, booked_count) VALUES ('${PAST_DATE}', '08:00:00', '08:15:00', 20, 0); SELECT LAST_INSERT_ID();")
+    call POST /orders 400 "{\"orderType\":\"SCHEDULED\",\"slotId\":${PAST_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}" "$COOKIE_A"
+    python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 400 and "past" in data["message"], data
+PY
+
+    echo "[Orders] 27. Scheduled slot with less than 30 minutes notice -> 400"
+    db "DELETE FROM pickup_slots WHERE slot_date = '${SOON_DATE}' AND start_time = '${SOON_TIME}' AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);"
+    SOON_SLOT_ID=$(db "INSERT INTO pickup_slots (slot_date, start_time, end_time, max_capacity, booked_count) VALUES ('${SOON_DATE}', '${SOON_TIME}', '${SOON_END}', 20, 0); SELECT LAST_INSERT_ID();")
+    test -n "$SOON_SLOT_ID"
+    call POST /orders 400 "{\"orderType\":\"SCHEDULED\",\"slotId\":${SOON_SLOT_ID},\"paymentMethod\":\"COUNTER\",\"items\":${ITEMS_JSON}}" "$COOKIE_A"
+    python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 400 and "30 minutes" in data["message"], data
+PY
+else
+    echo "[Orders] Skipped past and too-soon slot rules: mariadb client not found"
 fi
 
 echo "[Orders] PASS"
