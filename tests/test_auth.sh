@@ -3,6 +3,7 @@ set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 COOKIE_JAR=$(mktemp)
+COOKIE_JAR2=$(mktemp)
 RESP_FILE=$(mktemp)
 HEADER_FILE=$(mktemp)
 TEST_EMAIL="student_$(date +%s)_$$@canteen.local"
@@ -42,7 +43,7 @@ SQL
 }
 
 cleanup() {
-    rm -f "$COOKIE_JAR" "$RESP_FILE" "$HEADER_FILE"
+    rm -f "$COOKIE_JAR" "$COOKIE_JAR2" "$RESP_FILE" "$HEADER_FILE"
     db_cleanup
 }
 trap cleanup EXIT
@@ -176,7 +177,8 @@ code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/log
 test "$code" = "200"
 
 echo "[Auth] 14. A very long email is still counted -> 429 on the sixth try"
-LONG_EMAIL="$(printf 'a%.0s' {1..400})@canteen.local"
+LONG_EMAIL="$(printf 'a%.0s' $(seq 1 240))${RANDOM}${RANDOM}@canteen.local"
+while [ ${#LONG_EMAIL} -le 254 ]; do LONG_EMAIL="a${LONG_EMAIL}"; done
 for i in 1 2 3 4 5; do
     code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
         -H "Content-Type: application/json" \
@@ -187,5 +189,48 @@ code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/log
     -H "Content-Type: application/json" \
     -d "{\"email\":\"$LONG_EMAIL\",\"password\":\"wrongpass\"}")
 test "$code" = "429"
+
+
+echo "[Auth] 15. Own password change needs the current password"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -c "$COOKIE_JAR" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"secret123\"}")
+test "$code" = "200"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -c "$COOKIE_JAR2" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"secret123\"}")
+test "$code" = "200"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -b "$COOKIE_JAR" -X PUT "$BASE_URL/api/auth/password" \
+    -H "Content-Type: application/json" \
+    -d '{"currentPassword":"wrongpass","password":"newsecret456"}')
+test "$code" = "401"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -b "$COOKIE_JAR" -X PUT "$BASE_URL/api/auth/password" \
+    -H "Content-Type: application/json" \
+    -d '{"password":"newsecret456"}')
+test "$code" = "400"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -b "$COOKIE_JAR" -X PUT "$BASE_URL/api/auth/password" \
+    -H "Content-Type: application/json" \
+    -d '{"currentPassword":"secret123","password":"short"}')
+test "$code" = "400"
+
+echo "[Auth] 16. Own password change keeps this session and ends the other one -> 200, then 401"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -b "$COOKIE_JAR" -c "$COOKIE_JAR" -X PUT "$BASE_URL/api/auth/password" \
+    -H "Content-Type: application/json" \
+    -d '{"currentPassword":"secret123","password":"newsecret456"}')
+test "$code" = "200"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -b "$COOKIE_JAR" "$BASE_URL/api/auth/me")
+test "$code" = "200"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -b "$COOKIE_JAR2" "$BASE_URL/api/auth/me")
+test "$code" = "401"
+
+echo "[Auth] 17. Old password -> 401, new password -> 200"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"secret123\"}")
+test "$code" = "401"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"newsecret456\"}")
+test "$code" = "200"
 
 echo "[Auth] PASS"

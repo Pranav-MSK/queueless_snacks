@@ -1,6 +1,7 @@
 package com.canteen.resource;
 
 import com.canteen.dto.LoginRequest;
+import com.canteen.dto.PasswordChangeRequest;
 import com.canteen.dto.MessageResponse;
 import com.canteen.dto.RegisterRequest;
 import com.canteen.dto.UserResponse;
@@ -13,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -56,6 +58,18 @@ public class AuthResource {
             session.invalidate();
         }
         return ResponseEntity.ok(new MessageResponse("Logged out successfully"));
+    }
+
+    /** A logged-in user sets a new password after giving the old one. */
+    @PutMapping("/password")
+    public ResponseEntity<UserResponse> changeOwnPassword(@RequestBody PasswordChangeRequest request,
+                                                          HttpServletRequest httpRequest) throws SQLException {
+        HttpSession session = httpRequest.getSession(false);
+        int userId = sessionAuthHelper.requireUserId(session);
+        User updated = authService.changeOwnPassword(userId, request);
+        // This session stays open; every other session of this user stops.
+        sessionAuthHelper.setPasswordVersion(session, updated.getPasswordVersion());
+        return ResponseEntity.ok(UserResponse.fromUser(updated));
     }
 
     @GetMapping("/me")

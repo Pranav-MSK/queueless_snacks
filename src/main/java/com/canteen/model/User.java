@@ -12,6 +12,7 @@ public class User {
     private String passwordHash;
     private Role role;
     private String phone;
+    private int passwordVersion;
     private Instant createdAt;
 
     public int getUserId() { return userId; }
@@ -32,6 +33,9 @@ public class User {
     public String getPhone() { return phone; }
     public void setPhone(String phone) { this.phone = phone; }
 
+    /** Bumped when the password changes, so old open sessions stop. */
+    public int getPasswordVersion() { return passwordVersion; }
+    public void setPasswordVersion(int passwordVersion) { this.passwordVersion = passwordVersion; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

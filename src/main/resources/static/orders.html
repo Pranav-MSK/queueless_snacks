@@ -11,6 +11,19 @@
 <main class="narrow">
     <h1>My orders</h1>
     <p class="message" id="message"></p>
+
+    <section class="card">
+        <h2>Change my password</h2>
+        <form id="password-form">
+            <label for="password-current">Current password</label>
+            <input id="password-current" type="password" autocomplete="current-password" required>
+            <label for="password-new">New password (at least 6 characters)</label>
+            <input id="password-new" type="password" autocomplete="new-password" minlength="6" required>
+            <div class="actions">
+                <button type="submit">Change password</button>
+            </div>
+        </form>
+    </section>
     <div id="orders"></div>
     <div class="pager">
         <button type="button" class="secondary" id="prev">Previous</button>
@@ -56,6 +69,16 @@
             + '</span><span class="muted">' + dateTime(row.changedAt) + '</span></div>').join('');
     }
 
+    function paymentHistory(order) {
+        const rows = order.paymentHistory || [];
+        if (rows.length === 0) {
+            return '';
+        }
+        return '<details><summary class="muted">Payment history</summary>' + rows.map((row) =>
+            '<div class="line"><span>' + esc(row.oldStatus || 'new') + ' → ' + esc(row.newStatus)
+            + '</span><span class="muted">' + dateTime(row.changedAt) + '</span></div>').join('') + '</details>';
+    }
+
     function render(orders) {
         if (orders.length === 0) {
             el('orders').innerHTML = '<div class="card"><p class="muted">You have no orders on this page.</p></div>';
@@ -73,6 +96,7 @@
                 + '<div class="total"><span>Total</span><span>' + money(o.totalAmount) + '</span></div>'
                 + '<p class="muted">Payment: ' + paymentText(order) + '</p>'
                 + '<details><summary class="muted">Status history</summary>' + history(order) + '</details>'
+                + paymentHistory(order)
                 + (o.orderStatus === 'ACCEPTED'
                     ? '<div class="actions"><button type="button" class="danger" data-cancel="' + o.orderId + '">Cancel order</button></div>'
                     : '')
@@ -140,6 +164,20 @@
             message(error.message);
         }
     }
+
+    el('password-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        try {
+            await api('/auth/password', { method: 'PUT', body: {
+                currentPassword: el('password-current').value,
+                password: el('password-new').value
+            }});
+            el('password-form').reset();
+            message('Your password is changed. Other open sessions have stopped.', 'ok');
+        } catch (error) {
+            message(error.message);
+        }
+    });
 
     el('prev').addEventListener('click', () => { page = Math.max(1, page - 1); load(); });
     el('next').addEventListener('click', () => { page += 1; load(); });

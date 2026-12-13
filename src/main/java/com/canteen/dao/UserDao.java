@@ -28,7 +28,7 @@ public class UserDao {
     }
 
     public Optional<User> findByEmail(String email) throws SQLException {
-        String sql = "SELECT user_id, name, email, password_hash, role, phone, created_at FROM users WHERE email = ?";
+        String sql = "SELECT user_id, name, email, password_hash, role, phone, password_version, created_at FROM users WHERE email = ?";
         try (Connection conn = dbConnectionUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, email);
@@ -39,7 +39,7 @@ public class UserDao {
     }
 
     public Optional<User> findById(int userId) throws SQLException {
-        String sql = "SELECT user_id, name, email, password_hash, role, phone, created_at FROM users WHERE user_id = ?";
+        String sql = "SELECT user_id, name, email, password_hash, role, phone, password_version, created_at FROM users WHERE user_id = ?";
         try (Connection conn = dbConnectionUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, userId);
@@ -61,7 +61,7 @@ public class UserDao {
     }
 
     public List<User> findAll() throws SQLException {
-        String sql = "SELECT user_id, name, email, password_hash, role, phone, created_at "
+        String sql = "SELECT user_id, name, email, password_hash, role, phone, password_version, created_at "
                 + "FROM users ORDER BY role, name, user_id";
         List<User> users = new ArrayList<>();
         try (Connection conn = dbConnectionUtil.getConnection();
@@ -75,7 +75,7 @@ public class UserDao {
     }
 
     public boolean updatePasswordHash(int userId, String passwordHash) throws SQLException {
-        String sql = "UPDATE users SET password_hash = ? WHERE user_id = ?";
+        String sql = "UPDATE users SET password_hash = ?, password_version = password_version + 1 WHERE user_id = ?";
         try (Connection conn = dbConnectionUtil.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, passwordHash);
@@ -123,6 +123,7 @@ public class UserDao {
         user.setPasswordHash(rs.getString("password_hash"));
         user.setRole(Role.valueOf(rs.getString("role")));
         user.setPhone(rs.getString("phone"));
+        user.setPasswordVersion(rs.getInt("password_version"));
         Timestamp ts = rs.getTimestamp("created_at");
         if (ts != null) {
             user.setCreatedAt(ts.toInstant());

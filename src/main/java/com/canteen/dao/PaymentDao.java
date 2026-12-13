@@ -112,7 +112,7 @@ public class PaymentDao {
      * Marks a paid order as refunded when the order is cancelled, and records
      * when. A pending payment is left as it is: no money was taken.
      */
-    public void markRefunded(Connection conn, int orderId, Instant refundedAt) throws SQLException {
+    public boolean markRefunded(Connection conn, int orderId, Instant refundedAt) throws SQLException {
         String sql = """
                 UPDATE payments
                 SET payment_status = 'REFUNDED', refunded_at = ?
@@ -121,7 +121,7 @@ public class PaymentDao {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setTimestamp(1, Timestamp.from(refundedAt));
             ps.setInt(2, orderId);
-            ps.executeUpdate();
+            return ps.executeUpdate() == 1;
         }
     }
 

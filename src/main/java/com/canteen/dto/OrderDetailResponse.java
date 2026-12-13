@@ -4,6 +4,7 @@ import com.canteen.model.Order;
 import com.canteen.model.OrderItem;
 import com.canteen.model.OrderStatusHistory;
 import com.canteen.model.Payment;
+import com.canteen.model.PaymentHistory;
 import com.canteen.model.PickupSlot;
 
 import java.util.List;
@@ -17,6 +18,7 @@ public class OrderDetailResponse {
     private List<OrderItem> items;
     private Payment payment;
     private List<OrderStatusHistory> statusHistory;
+    private List<PaymentHistory> paymentHistory;
 
     public Order getOrder() { return order; }
     public void setOrder(Order order) { this.order = order; }
@@ -32,4 +34,7 @@ public class OrderDetailResponse {
 
     public List<OrderStatusHistory> getStatusHistory() { return statusHistory; }
     public void setStatusHistory(List<OrderStatusHistory> statusHistory) { this.statusHistory = statusHistory; }
+
+    public List<PaymentHistory> getPaymentHistory() { return paymentHistory; }
+    public void setPaymentHistory(List<PaymentHistory> paymentHistory) { this.paymentHistory = paymentHistory; }
 }

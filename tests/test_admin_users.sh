@@ -153,4 +153,11 @@ data = json.load(open(sys.argv[1]))
 assert data["role"] == "STAFF", data
 PY
 
+echo "[AdminUsers] 16. An admin password reset ends the staff account's open session -> 401"
+call PUT "/admin/users/${STAFF_ID}/password" 200 "$COOKIE_ADMIN" '{"password":"thirdpass789"}'
+call GET /auth/me 401 "$COOKIE_NEW_STAFF"
+call POST /auth/login 200 "$COOKIE_NEW_STAFF" \
+    "{\"email\":\"${STAFF_EMAIL}\",\"password\":\"thirdpass789\"}"
+call GET /auth/me 200 "$COOKIE_NEW_STAFF"
+
 echo "[AdminUsers] PASS"
