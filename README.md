@@ -155,6 +155,42 @@ Order view (abbreviated):
 }
 ```
 
+## Staff Order APIs
+
+STAFF or ADMIN only. A STUDENT gets 403, and no login gets 401.
+
+- `GET /api/staff/orders?date=YYYY-MM-DD` — Queue for one pickup date, sorted by slot start time, then by order id. A missing `date` means today. A bad date gives 400. Cancelled orders stay in the list, so staff can see them
+- `PUT /api/staff/orders/{id}/status` — Move an order one step forward
+- `PUT /api/staff/orders/{id}/payment` — Mark a `PENDING` counter payment `PAID`
+
+Status body: `{ "status": "PREPARING" }`. Payment body: `{ "paymentStatus": "PAID" }`.
+
+Rules:
+
+- The only status steps are `ACCEPTED → PREPARING → READY_FOR_PICKUP → COLLECTED`. Any other step gives 409, including a repeat of the current status, a jump, and a change on a `CANCELLED` order
+- Each status step writes one history row with the old status, the new status and the staff user id. The row lock on the order stops two clicks from writing two rows
+- Only `PENDING → PAID` is allowed for a payment. A paid or refunded payment gives 409, and a cancelled order gives 409. Only `PAID` is accepted in the body; any other value gives 400
+- A queue row holds the order, the student name, the slot date and times, and the payment method and status
+
+Queue row:
+
+```json
+{
+  "orderId": 7,
+  "userId": 4,
+  "studentName": "Asha Rao",
+  "slotId": 412,
+  "slotDate": "2026-12-18",
+  "startTime": "08:00",
+  "endTime": "08:15",
+  "orderType": "SCHEDULED",
+  "totalAmount": 120.00,
+  "orderStatus": "ACCEPTED",
+  "paymentMethod": "COUNTER",
+  "paymentStatus": "PENDING"
+}
+```
+
 ## Error Format
 
 Every error uses one body:

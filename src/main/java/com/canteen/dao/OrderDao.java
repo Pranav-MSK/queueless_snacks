@@ -1,8 +1,11 @@
 package com.canteen.dao;
 
+import com.canteen.dto.StaffOrderSummary;
 import com.canteen.model.Order;
 import com.canteen.model.OrderStatus;
 import com.canteen.model.OrderType;
+import com.canteen.model.PaymentMethod;
+import com.canteen.model.PaymentStatus;
 import com.canteen.util.DbConnectionUtil;
 import org.springframework.stereotype.Repository;
 
@@ -163,6 +166,50 @@ public class OrderDao {
             }
         }
         return orders;
+    }
+
+    /**
+     * Reads the staff queue for one pickup date with a single query:
+     * the order, its slot, the student name and the payment.
+     */
+    public List<StaffOrderSummary> findStaffQueue(LocalDate date) throws SQLException {
+        String sql = """
+                SELECT o.order_id, o.user_id, u.name AS student_name, o.slot_id,
+                       s.slot_date, s.start_time, s.end_time,
+                       o.order_type, o.total_amount, o.order_status,
+                       p.payment_method, p.payment_status
+                FROM orders o
+                JOIN pickup_slots s ON s.slot_id = o.slot_id
+                JOIN users u ON u.user_id = o.user_id
+                LEFT JOIN payments p ON p.order_id = o.order_id
+                WHERE s.slot_date = ?
+                ORDER BY s.start_time ASC, o.order_id ASC
+                """;
+        List<StaffOrderSummary> queue = new ArrayList<>();
+        try (Connection conn = dbConnectionUtil.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setDate(1, Date.valueOf(date));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String method = rs.getString("payment_method");
+                    String status = rs.getString("payment_status");
+                    queue.add(new StaffOrderSummary(
+                            rs.getInt("order_id"),
+                            rs.getInt("user_id"),
+                            rs.getString("student_name"),
+                            rs.getInt("slot_id"),
+                            rs.getDate("slot_date").toLocalDate(),
+                            rs.getTime("start_time").toLocalTime(),
+                            rs.getTime("end_time").toLocalTime(),
+                            OrderType.valueOf(rs.getString("order_type")),
+                            rs.getBigDecimal("total_amount"),
+                            OrderStatus.valueOf(rs.getString("order_status")),
+                            method == null ? null : PaymentMethod.valueOf(method),
+                            status == null ? null : PaymentStatus.valueOf(status)));
+                }
+            }
+        }
+        return queue;
     }
 
     public boolean updateStatus(Connection conn, int orderId, OrderStatus newStatus) throws SQLException {
