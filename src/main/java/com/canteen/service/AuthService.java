@@ -6,6 +6,7 @@ import com.canteen.dto.RegisterRequest;
 import com.canteen.model.Role;
 import com.canteen.model.User;
 import com.canteen.util.ApiException;
+import com.canteen.util.LoginAttemptLimiter;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -21,10 +22,12 @@ public class AuthService {
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
 
     private final UserDao userDao;
+    private final LoginAttemptLimiter loginAttemptLimiter;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
-    public AuthService(UserDao userDao) {
+    public AuthService(UserDao userDao, LoginAttemptLimiter loginAttemptLimiter) {
         this.userDao = userDao;
+        this.loginAttemptLimiter = loginAttemptLimiter;
     }
 
     public User registerStudent(RegisterRequest req) throws SQLException {
@@ -66,12 +69,14 @@ public class AuthService {
         String email = req.getEmail().trim().toLowerCase();
         String password = req.getPassword();
 
-        User user = userDao.findByEmail(email)
-                .orElseThrow(() -> ApiException.unauthorized("Invalid email or password"));
+        loginAttemptLimiter.checkAllowed(email);
 
-        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+        User user = userDao.findByEmail(email).orElse(null);
+        if (user == null || !passwordEncoder.matches(password, user.getPasswordHash())) {
+            loginAttemptLimiter.recordFailure(email);
             throw ApiException.unauthorized("Invalid email or password");
         }
+        loginAttemptLimiter.recordSuccess(email);
         return user;
     }
 

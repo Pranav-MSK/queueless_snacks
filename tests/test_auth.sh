@@ -4,7 +4,10 @@ set -euo pipefail
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 COOKIE_JAR=$(mktemp)
 RESP_FILE=$(mktemp)
+HEADER_FILE=$(mktemp)
 TEST_EMAIL="student_$(date +%s)_$$@canteen.local"
+LOCK_EMAIL="lock_$(date +%s)_$$@canteen.local"
+LOCK_PASSWORD="secret123"
 
 # Direct database access for cleanup. Defaults match application.properties.
 DB_HOST="${DB_HOST:-127.0.0.1}"
@@ -28,7 +31,7 @@ db_cleanup() {
         return 0
     fi
     if ! mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" <<SQL
-DELETE FROM users WHERE email = '${TEST_EMAIL}';
+DELETE FROM users WHERE email IN ('${TEST_EMAIL}', '${LOCK_EMAIL}');
 SQL
     then
         echo "[Auth] Skipped test data cleanup: cannot connect to ${DB_NAME} at ${DB_HOST}:${DB_PORT}"
@@ -39,7 +42,7 @@ SQL
 }
 
 cleanup() {
-    rm -f "$COOKIE_JAR" "$RESP_FILE"
+    rm -f "$COOKIE_JAR" "$RESP_FILE" "$HEADER_FILE"
     db_cleanup
 }
 trap cleanup EXIT
@@ -112,5 +115,63 @@ import json, sys
 data = json.load(open(sys.argv[1]))
 assert data["role"] == "ADMIN", data
 PY
+
+echo "[Auth] 10. Session cookie is HttpOnly, SameSite=Lax and has no Max-Age"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -D "$HEADER_FILE" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"secret123\"}")
+test "$code" = "200"
+grep -qi '^set-cookie: JSESSIONID=' "$HEADER_FILE"
+grep -qi 'HttpOnly' "$HEADER_FILE"
+grep -qi 'SameSite=Lax' "$HEADER_FILE"
+if grep -qiE '^set-cookie:.*(Max-Age|Expires=)' "$HEADER_FILE"; then
+    echo "FAILED: the session cookie must go away when the browser closes"
+    cat "$HEADER_FILE"; exit 1
+fi
+
+echo "[Auth] 11. Four failed logins then a good one -> 200 and the counter resets"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/register" \
+    -H "Content-Type: application/json" \
+    -d "{\"name\":\"Lock Test\",\"email\":\"$LOCK_EMAIL\",\"password\":\"$LOCK_PASSWORD\"}")
+test "$code" = "201"
+for _ in 1 2 3 4; do
+    code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+        -H "Content-Type: application/json" \
+        -d "{\"email\":\"$LOCK_EMAIL\",\"password\":\"wrongpass\"}")
+    test "$code" = "401"
+done
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$LOCK_EMAIL\",\"password\":\"$LOCK_PASSWORD\"}")
+test "$code" = "200"
+
+echo "[Auth] 12. Five failed logins lock the address -> 429, even with the right password"
+for _ in 1 2 3 4 5; do
+    code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+        -H "Content-Type: application/json" \
+        -d "{\"email\":\"$LOCK_EMAIL\",\"password\":\"wrongpass\"}")
+    test "$code" = "401"
+done
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$LOCK_EMAIL\",\"password\":\"$LOCK_PASSWORD\"}")
+test "$code" = "429"
+python3 - "$RESP_FILE" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert data["status"] == 429, data
+assert data["message"].startswith("Too many failed login attempts. Try again in"), data
+assert "passwordHash" not in data, data
+PY
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "{\"email\":\"$LOCK_EMAIL\",\"password\":\"wrongpass\"}")
+test "$code" = "429"
+
+echo "[Auth] 13. A locked address does not block another address -> 200"
+code=$(curl -s -o "$RESP_FILE" -w "%{http_code}" -X POST "$BASE_URL/api/auth/login" \
+    -H "Content-Type: application/json" \
+    -d '{"email":"student@canteen.local","password":"student123"}')
+test "$code" = "200"
 
 echo "[Auth] PASS"

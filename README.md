@@ -65,6 +65,19 @@ Session-cookie authentication with BCrypt password hashing is enabled under `/ap
 - `POST /api/auth/logout` — Invalidates current session
 - `GET /api/auth/me` — Returns current logged-in user
 
+Login rules:
+
+- Five failed logins in a row for one email address lock that address for 15 minutes. The next try gives 429 with a `Too many failed login attempts. Try again in N minutes.` message, even with the right password
+- A good login clears the counter for that address
+- The counters live in memory. A server restart clears them, and a multi-server setup would need a shared store
+
+Session cookie rules (`src/main/resources/application.properties`):
+
+- `HttpOnly` is on, so page scripts cannot read the cookie
+- `SameSite=Lax`, so other sites cannot send it on cross-site requests
+- The idle timeout is 30 minutes. Each request restarts the timer, and an idle session gives 401
+- The cookie has no `Max-Age`, so it goes away when the browser closes
+
 Seeded demo accounts (created automatically on startup if missing):
 - **Admin:** `admin@canteen.local` / `admin123`
 - **Staff:** `staff@canteen.local` / `staff123`
