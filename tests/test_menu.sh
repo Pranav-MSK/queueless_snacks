@@ -9,8 +9,35 @@ RUN_ID="$(date +%s)_$$"
 CATEGORY_NAME="Test Category ${RUN_ID}"
 EMPTY_CATEGORY_NAME="Empty Category ${RUN_ID}"
 
+# Direct database access for cleanup. Defaults match application.properties.
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-3306}"
+DB_NAME="${DB_NAME:-smart_canteen}"
+DB_USER="${DB_USER:-jdbcuser}"
+DB_PASS="${DB_PASS:-jdbc_user}"
+
+# Remove the rows this run created. The API only deactivates rows, so the test
+# deletes its own test data directly to keep the database clean.
+db_cleanup() {
+    if ! command -v mariadb >/dev/null 2>&1; then
+        echo "[Menu] Skipped test data cleanup: mariadb client not found"
+        return 0
+    fi
+    if ! mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" <<SQL
+DELETE FROM food_items WHERE food_name = 'Test Food ${RUN_ID}';
+DELETE FROM categories WHERE category_name = '${CATEGORY_NAME}' OR category_name = '${EMPTY_CATEGORY_NAME}';
+SQL
+    then
+        echo "[Menu] Skipped test data cleanup: cannot connect to ${DB_NAME} at ${DB_HOST}:${DB_PORT}"
+        return 0
+    fi
+    echo "[Menu] Removed test rows for run ${RUN_ID}"
+    return 0
+}
+
 cleanup() {
     rm -f "$COOKIE_JAR" "$RESP_FILE"
+    db_cleanup
 }
 trap cleanup EXIT
 
