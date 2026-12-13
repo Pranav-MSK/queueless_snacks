@@ -134,6 +134,7 @@ Rules, all checked on the server:
 - `INSTANT` must use a pickup slot for today. `SCHEDULED` needs a slot that starts in at least 30 minutes. A past slot is refused
 - A food item must be active, available, and in an active category
 - Quantity is 1 to 20 per item, and one food id may appear only once
+- One student may hold at most 2 live (not cancelled) orders in one slot. A third gives 409, and cancelling one frees a place for a new order
 - The slot place is reserved in the same transaction as the order, items, payment and first history row
 - A full slot gives 409 `Pickup slot is full` and no order
 - `COUNTER` starts with a `PENDING` payment. `ONLINE` with `simulatePaymentSuccess: true` starts `PAID` with a `SIM-...` reference

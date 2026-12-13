@@ -105,6 +105,25 @@ public class OrderDao {
         }
     }
 
+    /**
+     * Counts the orders one student still holds in a slot. Cancelled orders
+     * do not count, so a student can order again after a cancellation.
+     */
+    public int countActiveForStudentInSlot(Connection conn, int userId, int slotId) throws SQLException {
+        String sql = """
+                SELECT COUNT(*)
+                FROM orders
+                WHERE user_id = ? AND slot_id = ? AND order_status <> 'CANCELLED'
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            ps.setInt(2, slotId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
     public List<Order> findByUserId(int userId) throws SQLException {
         String sql = """
                 SELECT order_id, user_id, slot_id, order_type, order_date, total_amount, order_status
