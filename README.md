@@ -336,5 +336,5 @@ Every error uses one body:
 
 
 ---
-> Made us a College Mini Project
+> Made as a College Mini Project in Java using JDBC and Web Services.
 
