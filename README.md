@@ -334,3 +334,7 @@ Every error uses one body:
 { "status": 400, "error": "Bad Request", "message": "Missing required parameter: date" }
 ```
 
+
+---
+> Made us a College Mini Project
+
