@@ -1,6 +1,14 @@
 /* Shared helpers for the Smart Canteen pages. Plain browser JavaScript, no build step. */
 const Canteen = (() => {
     const HOME = { STUDENT: 'menu.html', STAFF: 'staff.html', ADMIN: 'admin.html' };
+    const ORDER_STATUS_LABEL = {
+        ACCEPTED: 'Accepted',
+        PREPARING: 'Preparing',
+        READY_FOR_PICKUP: 'Ready to Collect',
+        COLLECTED: 'Collected',
+        CANCELLED: 'Cancelled',
+        NO_SHOW: 'No Show'
+    };
 
     const el = (id) => document.getElementById(id);
 
@@ -131,5 +139,5 @@ const Canteen = (() => {
         return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     }
 
-    return { el, esc, money, dateTime, fmtTime, api, currentUser, message, guard, newKey, today, HOME };
+    return { el, esc, money, dateTime, fmtTime, api, currentUser, message, guard, newKey, today, HOME, ORDER_STATUS_LABEL };
 })();

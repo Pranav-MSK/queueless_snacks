@@ -34,7 +34,7 @@
 
 <script src="app.js"></script>
 <script>
-    const { el, esc, money, dateTime, fmtTime, api, guard, message } = Canteen;
+    const { el, esc, money, dateTime, fmtTime, api, guard, message, ORDER_STATUS_LABEL } = Canteen;
 
     const SIZE = 20;
     let page = 1;
@@ -43,19 +43,10 @@
     let refreshFailed = false;
     let confirmOpen = false;
 
-    const STATUS_LABEL = {
-        ACCEPTED: 'Accepted',
-        PREPARING: 'Preparing',
-        READY_FOR_PICKUP: 'Ready to collect',
-        COLLECTED: 'Collected',
-        CANCELLED: 'Cancelled',
-        NO_SHOW: 'No show'
-    };
-
     function statusBadge(status) {
         const kind = status === 'CANCELLED' || status === 'NO_SHOW' ? 'bad'
             : status === 'COLLECTED' ? 'ok' : 'warn';
-        return '<span class="badge ' + kind + '">' + esc(STATUS_LABEL[status] || status) + '</span>';
+        return '<span class="badge ' + kind + '">' + esc(ORDER_STATUS_LABEL[status] || status) + '</span>';
     }
 
     function paymentText(order) {

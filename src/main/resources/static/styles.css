@@ -7,6 +7,7 @@
     --accent: #1f6feb;
     --accent-dark: #174ea6;
     --ok: #1f7a4d;
+    --ok-dark: #16613d;
     --warn: #b3541e;
     --bad: #a61b1b;
 }
@@ -88,6 +89,8 @@ button.secondary { background: #fff; color: var(--accent); }
 button.secondary:hover { background: #eef3fd; }
 button.danger { background: #fff; color: var(--bad); border-color: var(--bad); }
 button.danger:hover { background: #fdecec; }
+button.success { background: var(--ok); border-color: var(--ok); color: #fff; }
+button.success:hover { background: var(--ok-dark); border-color: var(--ok-dark); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.link-button {
     background: none;
