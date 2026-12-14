@@ -146,7 +146,10 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 0.45rem 0.4rem; border-bottom: 1px solid var(--line); font-size: 0.9rem; vertical-align: top; }
 th { color: var(--muted); font-weight: 600; }
 
-.queue-row { border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem; margin-bottom: 0.75rem; }
+.queue-row { border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem; margin-bottom: 0.75rem; background: var(--card); }
+.queue-group { margin-bottom: 1rem; }
+.queue-group-title { margin-bottom: 0.5rem; }
+details.queue-group > summary.queue-group-title { cursor: pointer; font-weight: 700; font-size: 1.2rem; line-height: 1.2; }
 .flash-note { background: var(--accent); color: #fff; border-radius: 8px; padding: 0.5rem 0.75rem; }
 .order-card.flash { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .queue-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }

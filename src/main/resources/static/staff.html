@@ -61,15 +61,58 @@
         return '<span class="badge ' + kind + '">' + esc(row.paymentMethod) + ' · ' + esc(row.paymentStatus) + '</span>';
     }
 
-    // Staff move an order one step at a time. Collected is hidden for a
-    // counter order until payment is PAID. The server checks this too.
+    // Staff move an order one step at a time. Collected stays visible for a
+    // counter order but is disabled until payment is PAID. Server checks too.
     function nextStep(row) {
         if (row.orderStatus === 'ACCEPTED') return 'PREPARING';
         if (row.orderStatus === 'PREPARING') return 'READY_FOR_PICKUP';
-        if (row.orderStatus === 'READY_FOR_PICKUP') {
-            return row.paymentMethod === 'COUNTER' && row.paymentStatus !== 'PAID' ? null : 'COLLECTED';
-        }
+        if (row.orderStatus === 'READY_FOR_PICKUP') return 'COLLECTED';
         return null;
+    }
+
+    // Put an order in one group by its slot time and the page clock.
+    function slotGroup(row, now) {
+        const at = now || new Date();
+        const start = new Date(row.slotDate + 'T' + row.startTime);
+        const end = new Date(row.slotDate + 'T' + row.endTime);
+        if (at < start) return 'FUTURE';
+        if (at > end) return 'PAST';
+        return 'CURRENT';
+    }
+
+    function groupRows(rows, now) {
+        const groups = { CURRENT: [], FUTURE: [], PAST: [] };
+        rows.forEach((row) => groups[slotGroup(row, now)].push(row));
+        return groups;
+    }
+
+    function orderCard(row) {
+        const actions = [];
+        if (row.paymentMethod === 'COUNTER' && row.paymentStatus === 'PENDING' && row.orderStatus !== 'CANCELLED') {
+            actions.push('<button type="button" class="secondary" data-pay="' + row.orderId + '">Take payment</button>');
+        }
+        if (OPEN.includes(row.orderStatus)) {
+            const next = nextStep(row);
+            const cls = next === 'COLLECTED' ? ' class="success"' : '';
+            const disabled = next === 'COLLECTED' && row.paymentMethod === 'COUNTER'
+                && row.paymentStatus !== 'PAID' ? ' disabled' : '';
+            actions.push('<button type="button"' + cls + disabled + ' data-status="' + row.orderId + '" data-next="' + next + '">'
+                + esc(ORDER_STATUS_LABEL[next] || next) + '</button>');
+            actions.push('<button type="button" class="danger" data-noshow="' + row.orderId + '">No Show</button>');
+        }
+        const items = (row.items || []).map((item) =>
+            '<div class="line"><span>' + esc(item.foodNameSnapshot) + ' × ' + item.quantity + '</span>'
+            + '<span>' + money(item.subtotal) + '</span></div>').join('');
+        return '<article class="queue-row">'
+            + '<div class="queue-head"><strong>Order #' + row.orderId + '</strong>'
+            + statusBadge(row.orderStatus) + paymentBadge(row)
+            + '<span class="muted">' + esc(fmtTime(row.startTime)) + ' - ' + esc(fmtTime(row.endTime))
+            + ' · ' + esc(row.orderType) + '</span></div>'
+            + '<p class="muted">' + esc(row.studentName || 'Student') + ' (user ' + row.userId + ')</p>'
+            + items
+            + '<div class="total"><span>Total</span><span>' + money(row.totalAmount) + '</span></div>'
+            + (actions.length ? '<div class="actions">' + actions.join('') + '</div>' : '')
+            + '</article>';
     }
 
     function render(rows) {
@@ -77,35 +120,22 @@
             el('queue').innerHTML = '<div class="card"><p class="muted">No orders for this date.</p></div>';
             return;
         }
-        el('queue').innerHTML = rows.map((row) => {
-            const open = OPEN.includes(row.orderStatus);
-            const actions = [];
-            if (open) {
-                const next = nextStep(row);
-                if (next) {
-                    const cls = next === 'COLLECTED' ? ' class="success"' : '';
-                    actions.push('<button type="button"' + cls + ' data-status="' + row.orderId + '" data-next="' + next + '">'
-                        + esc(ORDER_STATUS_LABEL[next] || next) + '</button>');
-                }
-                actions.push('<button type="button" class="danger" data-noshow="' + row.orderId + '">No Show</button>');
+        const groups = groupRows(rows);
+        const parts = [];
+        [['CURRENT', 'Current'], ['FUTURE', 'Future'], ['PAST', 'Past']].forEach(([key, label]) => {
+            const list = groups[key];
+            if (list.length === 0) return;
+            const heading = label + ' (' + list.length + ')';
+            const cards = list.map(orderCard).join('');
+            if (key === 'PAST') {
+                parts.push('<details class="queue-group"><summary class="queue-group-title">'
+                    + esc(heading) + '</summary>' + cards + '</details>');
+            } else {
+                parts.push('<section class="queue-group"><h2 class="queue-group-title">'
+                    + esc(heading) + '</h2>' + cards + '</section>');
             }
-            if (row.paymentMethod === 'COUNTER' && row.paymentStatus === 'PENDING' && row.orderStatus !== 'CANCELLED') {
-                actions.push('<button type="button" class="secondary" data-pay="' + row.orderId + '">Take payment</button>');
-            }
-            const items = (row.items || []).map((item) =>
-                '<div class="line"><span>' + esc(item.foodNameSnapshot) + ' × ' + item.quantity + '</span>'
-                + '<span>' + money(item.subtotal) + '</span></div>').join('');
-            return '<article class="queue-row">'
-                + '<div class="queue-head"><strong>Order #' + row.orderId + '</strong>'
-                + statusBadge(row.orderStatus) + paymentBadge(row)
-                + '<span class="muted">' + esc(fmtTime(row.startTime)) + ' - ' + esc(fmtTime(row.endTime))
-                + ' · ' + esc(row.orderType) + '</span></div>'
-                + '<p class="muted">' + esc(row.studentName || 'Student') + ' (user ' + row.userId + ')</p>'
-                + items
-                + '<div class="total"><span>Total</span><span>' + money(row.totalAmount) + '</span></div>'
-                + (actions.length ? '<div class="actions">' + actions.join('') + '</div>' : '')
-                + '</article>';
-        }).join('');
+        });
+        el('queue').innerHTML = parts.join('');
 
         el('queue').querySelectorAll('[data-status]').forEach((button) => {
             button.addEventListener('click', () => changeStatus(Number(button.dataset.status), button.dataset.next));
