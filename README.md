@@ -1,6 +1,6 @@
 # Smart Canteen Pre-Order System
 
-A Java web application for campus canteen pre-orders built with **Spring Boot**, **JDBC**, **MariaDB**, **REST API (for web services)** and plain **HTML/CSS/JS**.
+A Java web application for campus canteen pre-orders built with **Spring Boot**, **JDBC**, **MariaDB**, **REST API** and plain **HTML/CSS/JS**.
 
 ## Prerequisites
 
