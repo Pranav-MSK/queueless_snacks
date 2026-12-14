@@ -63,6 +63,11 @@ db_cleanup() {
 DELETE o FROM orders o
   JOIN users u ON u.user_id = o.user_id
  WHERE u.email LIKE 'order\\_test\\_%@canteen.local';
+UPDATE pickup_slots
+   SET booked_count = (SELECT COUNT(*) FROM orders o
+                        WHERE o.slot_id = pickup_slots.slot_id
+                          AND o.order_status <> 'CANCELLED')
+ WHERE slot_date IN ('${ORDER_DATE}', '${TODAY}', '${PAST_DATE}', '${SOON_DATE}', '${CUTOFF_DATE}');
 DELETE FROM food_items WHERE food_name = '${INACTIVE_FOOD_NAME}';
 DELETE FROM pickup_slots
  WHERE slot_date = '${ORDER_DATE}'

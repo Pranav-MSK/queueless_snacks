@@ -164,6 +164,8 @@ assert slot["full"] is True, slot
 assert slot["remainingCapacity"] == 0, slot
 assert slot["bookedCount"] == slot["maxCapacity"] == 20, slot
 PY
+    mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" \
+        -e "UPDATE pickup_slots SET booked_count = (SELECT COUNT(*) FROM orders o WHERE o.slot_id = ${SLOT_ID} AND o.order_status <> 'CANCELLED') WHERE slot_id = ${SLOT_ID};"
 else
     echo "[Slots] Skipped full-slot check: mariadb client not found"
 fi

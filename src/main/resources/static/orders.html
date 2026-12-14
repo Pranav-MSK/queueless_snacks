@@ -282,9 +282,6 @@
 
     el('prev').addEventListener('click', () => { page = Math.max(1, page - 1); load(); });
     el('next').addEventListener('click', () => { page += 1; load(); });
-    // Exposed for tests and the preview browser. Same code path as the timer.
-    window.__ordersRefresh = refresh;
-    window.__ordersSync = syncOrders;
 
     (async () => {
         try {

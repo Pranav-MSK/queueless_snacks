@@ -34,6 +34,11 @@ db_cleanup() {
 DELETE o FROM orders o
   JOIN users u ON u.user_id = o.user_id
  WHERE u.email IN ('${EMAIL}', '${EMAIL2}');
+UPDATE pickup_slots
+   SET booked_count = (SELECT COUNT(*) FROM orders o
+                        WHERE o.slot_id = pickup_slots.slot_id
+                          AND o.order_status <> 'CANCELLED')
+ WHERE slot_date IN ('${TEST_DATE}', '${DAY2_DATE}');
 DELETE FROM pickup_slots
  WHERE slot_date IN ('${TEST_DATE}', '${DAY2_DATE}')
    AND slot_id NOT IN (SELECT slot_id FROM orders WHERE slot_id IS NOT NULL);
