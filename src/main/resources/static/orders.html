@@ -43,10 +43,19 @@
     let refreshFailed = false;
     let confirmOpen = false;
 
+    const STATUS_LABEL = {
+        ACCEPTED: 'Accepted',
+        PREPARING: 'Preparing',
+        READY_FOR_PICKUP: 'Ready to collect',
+        COLLECTED: 'Collected',
+        CANCELLED: 'Cancelled',
+        NO_SHOW: 'No show'
+    };
+
     function statusBadge(status) {
         const kind = status === 'CANCELLED' || status === 'NO_SHOW' ? 'bad'
             : status === 'COLLECTED' ? 'ok' : 'warn';
-        return '<span class="badge ' + kind + '">' + esc(status) + '</span>';
+        return '<span class="badge ' + kind + '">' + esc(STATUS_LABEL[status] || status) + '</span>';
     }
 
     function paymentText(order) {
@@ -55,6 +64,27 @@
             return 'No payment';
         }
         return esc(payment.paymentMethod) + ' · ' + esc(payment.paymentStatus) + ' · ' + money(payment.amount);
+    }
+
+    function flashText(order) {
+        const status = order.order.orderStatus;
+        if (status === 'READY_FOR_PICKUP') {
+            return 'Ready to collect now. Please come to the counter.';
+        }
+        if (status === 'NO_SHOW') {
+            return 'This order was marked no show. The pickup time has passed.';
+        }
+        const payment = order.payment;
+        if (payment && payment.paymentStatus === 'PAID' && payment.paymentMethod === 'COUNTER') {
+            return 'Payment received at the counter.';
+        }
+        if (payment && payment.paymentStatus === 'PAID' && status !== 'COLLECTED') {
+            return 'Payment is paid.';
+        }
+        if (payment && payment.paymentStatus === 'REFUNDED') {
+            return 'Payment refunded.';
+        }
+        return '';
     }
 
     function items(order) {
@@ -79,31 +109,102 @@
             + '</span><span class="muted">' + dateTime(row.changedAt) + '</span></div>').join('') + '</details>';
     }
 
-    function render(orders) {
-        if (orders.length === 0) {
-            el('orders').innerHTML = '<div class="card"><p class="muted">You have no orders on this page.</p></div>';
-            return;
-        }
-        el('orders').innerHTML = orders.map((order) => {
-            const o = order.order;
-            const slot = order.slot || {};
-            return '<article class="card">'
-                + '<div class="queue-head"><strong>Order #' + o.orderId + '</strong>'
-                + statusBadge(o.orderStatus) + '<span class="muted">' + esc(o.orderType) + '</span></div>'
-                + '<p class="muted">Pickup ' + esc(slot.slotDate || '') + ' ' + esc(fmtTime(slot.startTime))
-                + ' - ' + esc(fmtTime(slot.endTime)) + ' · placed ' + dateTime(o.orderDate) + '</p>'
-                + items(order)
-                + '<div class="total"><span>Total</span><span>' + money(o.totalAmount) + '</span></div>'
-                + '<p class="muted">Payment: ' + paymentText(order) + '</p>'
-                + '<details><summary class="muted">Status history</summary>' + history(order) + '</details>'
-                + paymentHistory(order)
-                + (o.orderStatus === 'ACCEPTED'
-                    ? '<div class="actions"><button type="button" class="danger" data-cancel="' + o.orderId + '">Cancel order</button></div>'
-                    : '')
-                + '</article>';
-        }).join('');
+    function orderHtml(order) {
+        const o = order.order;
+        const slot = order.slot || {};
+        const flash = flashText(order);
+        return '<article class="card order-card" data-order="' + o.orderId + '">'
+            + '<div class="queue-head"><strong>Order #' + o.orderId + '</strong>'
+            + statusBadge(o.orderStatus) + '<span class="muted">' + esc(o.orderType) + '</span></div>'
+            + (flash ? '<p class="flash-note">' + esc(flash) + '</p>' : '')
+            + '<p class="muted">Pickup ' + esc(slot.slotDate || '') + ' ' + esc(fmtTime(slot.startTime))
+            + ' - ' + esc(fmtTime(slot.endTime)) + ' · placed ' + dateTime(o.orderDate) + '</p>'
+            + items(order)
+            + '<div class="total"><span>Total</span><span>' + money(o.totalAmount) + '</span></div>'
+            + '<p class="muted">Payment: ' + paymentText(order) + '</p>'
+            + '<details><summary class="muted">Status history</summary>' + history(order) + '</details>'
+            + paymentHistory(order)
+            + (o.orderStatus === 'ACCEPTED'
+                ? '<div class="actions"><button type="button" class="danger" data-cancel="' + o.orderId + '">Cancel order</button></div>'
+                : '')
+            + '</article>';
+    }
+
+    function bindCancelButtons() {
         el('orders').querySelectorAll('[data-cancel]').forEach((button) => {
             button.addEventListener('click', () => cancel(Number(button.dataset.cancel)));
+        });
+    }
+
+    function openDetailsSet() {
+        const open = new Set();
+        el('orders').querySelectorAll('.order-card').forEach((card) => {
+            card.querySelectorAll('details').forEach((detail, index) => {
+                if (detail.open) {
+                    open.add(card.dataset.order + ':' + index + ':' + detail.querySelector('summary').textContent);
+                }
+            });
+        });
+        return open;
+    }
+
+    function restoreOpenDetails(open) {
+        el('orders').querySelectorAll('.order-card').forEach((card) => {
+            card.querySelectorAll('details').forEach((detail, index) => {
+                if (open.has(card.dataset.order + ':' + index + ':' + detail.querySelector('summary').textContent)) {
+                    detail.open = true;
+                }
+            });
+        });
+    }
+
+    function swapCard(oldNode, newNode) {
+        const openIndexes = [];
+        oldNode.querySelectorAll('details').forEach((detail, index) => {
+            if (detail.open) { openIndexes.push(index); }
+        });
+        oldNode.replaceWith(newNode);
+        const details = newNode.querySelectorAll('details');
+        openIndexes.forEach((index) => { if (details[index]) { details[index].open = true; } });
+        newNode.querySelectorAll('[data-cancel]').forEach((button) => {
+            button.addEventListener('click', () => cancel(Number(button.dataset.cancel)));
+        });
+        newNode.classList.add('flash');
+        setTimeout(() => newNode.classList.remove('flash'), 3000);
+    }
+
+    function render(orders) {
+        el('orders').innerHTML = orders.length === 0
+            ? '<div class="card"><p class="muted">You have no orders on this page.</p></div>'
+            : orders.map(orderHtml).join('');
+        bindCancelButtons();
+    }
+
+    // Draw a fresh page only when the order set changes. Otherwise draw only
+    // the cards that changed, so open drop-downs and scroll place stay.
+    function syncOrders(orders) {
+        const box = el('orders');
+        const freshIds = orders.map((entry) => String(entry.order.orderId));
+        const oldIds = Array.from(box.querySelectorAll('.order-card')).map((card) => card.dataset.order);
+        const sameIds = freshIds.length === oldIds.length && freshIds.every((id, i) => id === oldIds[i]);
+        if (!sameIds) {
+            const open = openDetailsSet();
+            render(orders);
+            restoreOpenDetails(open);
+            return;
+        }
+        const template = document.createElement('div');
+        orders.forEach((entry) => {
+            template.innerHTML = orderHtml(entry);
+            const freshCard = template.firstElementChild;
+            const oldCard = box.querySelector('.order-card[data-order="' + entry.order.orderId + '"]');
+            if (!oldCard || oldCard.outerHTML !== freshCard.outerHTML) {
+                if (oldCard) {
+                    swapCard(oldCard, freshCard);
+                } else {
+                    render(orders);
+                }
+            }
         });
     }
 
@@ -119,8 +220,8 @@
     }
 
     async function refresh() {
-        const orders = await api('/orders/my?page=' + page + '&size=' + SIZE);
-        render(orders);
+                    const orders = await api('/orders/my?page=' + page + '&size=' + SIZE);
+            syncOrders(orders);
         el('page-label').textContent = 'Page ' + page;
         el('prev').disabled = page <= 1;
         el('next').disabled = orders.length < SIZE;
@@ -181,6 +282,9 @@
 
     el('prev').addEventListener('click', () => { page = Math.max(1, page - 1); load(); });
     el('next').addEventListener('click', () => { page += 1; load(); });
+    // Exposed for tests and the preview browser. Same code path as the timer.
+    window.__ordersRefresh = refresh;
+    window.__ordersSync = syncOrders;
 
     (async () => {
         try {

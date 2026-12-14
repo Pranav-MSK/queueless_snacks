@@ -23,7 +23,7 @@ Executable API feature tests using `curl` and `python3` assertions against a run
    ```
 
 ## Suites
-- `test_ui.sh` — The five pages and their assets load, the menu, slot and queue data load for the role that may see them, a student is refused the staff page, the ADMIN lists answer 401/403/200, and `orders.html` holds the self-refresh timer code
+- `test_ui.sh` — The five pages and their assets load, the menu, slot and queue data load for the role that may see them, a student is refused the staff page, the ADMIN lists answer 401/403/200, and `orders.html` holds the self-refresh timer code with per-card sync (`syncOrders`) and the `Ready to collect` label
 - `test_health.sh` — Application and MariaDB JDBC health endpoints (`/api/health`, `/api/health/db`)
 - `test_auth.sh` — Registration, validation, duplicate email, BCrypt login, the session cookie flags, the login attempt limit and its reset, session `/me`, logout, seeded admin login, own password change with the current password (wrong current 401, missing 400, short new 400), this session stays open while a second session of the same account stops (401), and the old password then fails
 - `test_admin_users.sh` — The account endpoints: 401 for anonymous and 403 for a student, staff account creation and its validation (missing name, bad email, short password, duplicate email), the account list with no password hash, a password change (short password 400, unknown id 404, admin target 403), and the login with the old password (401) and the new one (200), and an admin reset ends the staff account's open session (401)

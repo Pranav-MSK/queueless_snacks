@@ -116,5 +116,7 @@ PY
 page /admin.html "id=\"report-day-rows\""
 page /admin.html "id=\"report-slot-rows\""
 page /orders.html "scheduleRefresh"
+page /orders.html "syncOrders"
+page /orders.html "Ready to collect"
 
 echo "[UI] PASS"
